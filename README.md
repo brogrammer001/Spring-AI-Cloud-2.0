@@ -1,8 +1,8 @@
-# Spring AI 2.0 企业级 ChatBot 架构与实现指南
+# Spring AI 2.1 企业级 ChatBot 架构与实现指南
 
 ## 1. 核心架构概览
 
-本系统基于 **Spring Boot 4.0.6 + Spring Cloud 2025.1.1 + Spring AI 2.0 + Spring AI Alibaba 2.0 + Java 25** 微服务构建，采用 **"三层存储 + 双模记忆 + 工具编排"** 架构。
+本系统基于 **Spring Boot 4.2.0-RC2 + Spring Cloud 2026.0.0-RC2 + Spring AI 2.1 + Spring AI Alibaba 2.0 + Java 25** 微服务构建，采用 **"三层存储 + 双模记忆 + 工具编排"** 架构。
 
 ### 1.1 模块划分
 
@@ -17,8 +17,8 @@
 | 层面 | 技术选型 |
 | :--- | :--- |
 | JDK | Java 25 |
-| 框架 | Spring Boot 4.0.6 + Spring Cloud 2025.1.1 |
-| AI 框架 | Spring AI 2.0.0 + Spring AI Alibaba 2.0.0-M1.1 |
+| 框架 | Spring Boot 4.2.0-RC2 + Spring Cloud 2026.0.0-RC2 |
+| AI 框架 | Spring AI 2.1.0 + Spring AI Alibaba 2.0.0-M1.1 |
 | AI Alibaba 能力 | DashScope（通义千问接入）+ MCP Gateway（工具聚合网关）+ MCP Registry（服务注册发现） |
 | LLM | 通义千问 qwen3.7-flash（OpenAI 兼容协议，经 Spring AI Alibaba DashScope 接入） |
 | Embedding | Qwen3-Embedding-4B（本地部署，端口 8889） |
@@ -30,6 +30,14 @@
 | 图片 OCR | 本地 MinerU-OCR 视觉模型（opendatalab/MinerU2.5-Pro-2605-1.2B，端口 8890） |
 | 重排序 | Reranker 模型（本地部署，端口 8887） |
 | 工具协议 | MCP (Model Context Protocol) + Streamable HTTP |
+
+> **版本基线（2026-11 升级）**：Spring AI 升级至 2.1.0 正式版。同步的大版本依赖变更：
+> - **MyBatis-Plus 3.5.18.1**：`IService` / `ServiceImpl` 包路径迁移至 `com.baomidou.mybatisplus.spring.service[.impl]`
+> - **Apache POI 6.0.0**：`ExtractorFactory` 迁移至 `org.apache.poi.extractor`；`CTRPr.getSz()` → `getSzArray(0)` / `sizeOfSzArray()`
+> - **Apache Tika 3.x**：`Parser.parse(InputStream, ...)` 移除，需显式包装 `TikaInputStream.get(in)`
+> - **Nacos Client 3.3.0**：`Prompt.render()` 移除（改为本地模板渲染）；`JacksonUtils` → `JsonUtils` + `NacosTypeReference`
+> - **Spring AI 2.1**：`SessionMemoryAdvisor.Builder` 移除 `compactionTrigger/compactionStrategy`、`USER_ID_CONTEXT_KEY`；`SessionEventResponseIdGenerator` 删除；`CreateSessionRequest` 不再支持 `userId`（改用 metadata）
+> - **依赖坐标**：`spring-ai-starter-session-jdbc` → `org.springframework.ai:spring-ai-starter-model-session-jdbc`；`spring-ai-advisors-vector-store` → `spring-ai-vector-store-advisor`（mall-ai-chat 的 Session / RAG 存储装配）
 
 ### 1.3 核心架构图
 
@@ -145,8 +153,6 @@ com.mall.aichat
 │   ├── VectorStoreChatMemoryAdvisor.java       # 长期语义记忆 Advisor（Mem0 两阶段：提取→决策→应用；userId 跨会话 + 异步写入）
 │   ├── RagContextQueryAdvisor.java             # 知识库上下文查询 Advisor（RAG 检索 + 注入系统提示词 + rag_retrieve 事件）
 │   ├── HistoryChatMemoryAdvisor.java           # 全量历史记录 Advisor（sys_chat_history 入库 + 工具调用审计日志 + tool_call 事件推送）
-│   ├── HistoryAwareToolSearchAdvisor.java      # 工具动态检索 Advisor（继承 ToolSearchToolCallingAdvisor，修复跨轮/压缩丢失工具回调）
-│   ├── HistoryAwareToolCallingManager.java     # 执行期兜底装饰器（按 sessionId 从全量注册表补回工具回调）
 │   ├── ReturnDirectChatMemoryAdvisor.java      # returnDirect 工具结果 Advisor
 │   ├── WrappedMcpToolCallbackProvider.java     # MCP 工具包装器（为每个工具注入 returnDirect）
 │   └── ReturnDirectToolCallbackWrapper.java    # 工具回调包装器（description 以 [JSON] 结尾 → returnDirect=true）
@@ -220,18 +226,17 @@ spring:
 
 ### 2.3 Advisor 链（核心拦截层）
 
-Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`）。Spring AI 2.0 链按 `order` 升序装配、请求从小到大依次经过（**order 越小越靠外层**）。框架自动注册的 `ToolCallingAdvisor`（order = `HIGHEST_PRECEDENCE + 300`）位于链头最外层，**工具调用内循环发生在它内部**——所有正数 order 的 Advisor 都处于内循环中，每轮工具迭代都会重新经过；`returnDirect` 的工具结果由链头直接返回调用方，**不流经任何内层 Advisor**。
+Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`）。Spring AI 2.1 链按 `order` 升序装配、请求从小到大依次经过（**order 越小越靠外层**）。`ToolSearchToolCallingAdvisor`（继承 `ToolCallingAdvisor`，order = `HIGHEST_PRECEDENCE + 300`）位于链头最外层，**工具调用内循环发生在它内部**——所有正数 order 的 Advisor 都处于内循环中，每轮工具迭代都会重新经过；`returnDirect` 的工具结果由链头直接返回调用方，**不流经任何内层 Advisor**。
 
 | 层 | Advisor | Order | 职责 |
 | :--- | :--- | :--- | :--- |
-| 最外层 | `ReturnDirectChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 200` | 拦截 `returnDirect=true` 的工具结果（form/confirm/执行 JSON），双写 MySQL + session（详见 2.3.2）；必须在 `ToolCallingAdvisor` 外层才能拦截到该结果 |
-| 工具循环 | `ToolCallingAdvisor`（框架自动注册） | `HIGHEST_PRECEDENCE + 300` | 工具调用内循环；检测到下游 memory advisor（order 更大）时自动关闭内部 conversationHistory |
-| 内层 1 | `VectorStoreChatMemoryAdvisor` | 100 | 长期语义记忆检索/写入（Weaviate，Mem0 两阶段）；仅 `vectorstore.enabled=true` 且 `conversationVectorStore` 存在时装配 |
-| 内层 2 | `RagContextQueryAdvisor` | 110 | 知识库上下文查询（RAG 检索 + 注入系统提示词 + 推送 rag_retrieve 事件）；仅向量库开启时装配 |
-| 内层 3 | `SessionMemoryAdvisor` | 120 | 近期上下文窗口记忆（Spring AI 2.0 `SessionService` + JDBC 存储 + 滑动窗口压缩） |
-| 内层 4 | `HistoryAwareToolSearchAdvisor` | 140 | 工具动态检索（渐进式披露，每次仅注入相关工具，详见 2.8.2） |
-| 内层 5 | `HistoryChatMemoryAdvisor` | 150 | 全量聊天记录入库 MySQL + 工具调用审计日志 + tool_call 事件推送（在工具搜索之后，才能拿到工具调用信息） |
-| 内层 6 | `SimpleLoggerAdvisor` | 160 | 请求/响应观测日志 |
+| 最外层 | `ReturnDirectChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 130` | 拦截 `returnDirect=true` 的工具结果（form/confirm/执行 JSON），双写 MySQL + session（详见 2.3.2）；必须在 `ToolCallingAdvisor` 外层才能拦截到该结果 |
+| 工具循环 | `ToolSearchToolCallingAdvisor`（继承 `ToolCallingAdvisor`） | `HIGHEST_PRECEDENCE + 300` | 工具动态检索（渐进式披露，每次仅注入相关工具，详见 2.8.2）+ 工具调用内循环 |
+| 内层 1 | `VectorStoreChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 100` | 长期语义记忆检索/写入（Weaviate，Mem0 两阶段）；仅 `vectorstore.enabled=true` 且 `conversationVectorStore` 存在时装配 |
+| 内层 2 | `RagContextQueryAdvisor` | `HIGHEST_PRECEDENCE + 110` | 知识库上下文查询（RAG 检索 + 注入系统提示词 + 推送 rag_retrieve 事件）；仅向量库开启时装配 |
+| 内层 3 | `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 120` | 近期上下文窗口记忆（Spring AI 2.1 `SessionService` + JDBC 存储）；2.1 起内置压缩已移除（见 7.3） |
+| 内层 4 | `HistoryChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 310` | 全量聊天记录入库 MySQL + 工具调用审计日志 + tool_call 事件推送（在工具调用之后，才能拿到工具调用信息） |
+| 内层 5 | `SimpleLoggerAdvisor` | 160 | 请求/响应观测日志 |
 
 **事件推送开关**（2026-09 新增）：
 
@@ -240,7 +245,7 @@ Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`�
 | `vectorstore.enabled` | `rag_retrieve`（RAG 检索开始/成功/空） | `false` 时 `RagContextQueryAdvisor` 跳过整个 RAG 检索链路，不推送任何 RAG 事件、不检索知识库 |
 | `spring.ai.mcp.client.enabled` | `tool_call`（工具调用） | `false` 时 `HistoryChatMemoryAdvisor` 不推送工具调用事件（`emitThought` 不执行） |
 
-> **架构演进（2026-09）**：原 `MessageChatMemoryAdvisor` + `RedisCachedAndMysqlMemoryRepository` + `SpringAiChatMemory`（Redis+MySQL 双层窗口记忆）整体下线，改由 Spring AI 2.0 原生 **`SessionMemoryAdvisor` + `SessionService`（JDBC 仓储）** 承载近期上下文，并内置压缩策略；`FullHistoryChatMemoryAdvisor` 重命名为 `HistoryChatMemoryAdvisor` 并新增工具调用审计；`ToolSearchToolCallingAdvisor` 替换为增强子类 `HistoryAwareToolSearchAdvisor`。
+> **架构演进**：原 `MessageChatMemoryAdvisor` + `RedisCachedAndMysqlMemoryRepository` + `SpringAiChatMemory`（Redis+MySQL 双层窗口记忆）整体下线，改由 Spring AI 原生 **`SessionMemoryAdvisor` + `SessionService`（JDBC 仓储）** 承载近期上下文；`FullHistoryChatMemoryAdvisor` 重命名为 `HistoryChatMemoryAdvisor` 并新增工具调用审计。**Spring AI 2.1 起** Advisor 不再内置压缩（需显式 `SessionService.compact`），`USER_ID_CONTEXT_KEY` 改为 `HistoryChatMemoryAdvisor.USER_ID_CONTEXT_KEY` 本地常量。
 
 #### 2.3.1 HistoryChatMemoryAdvisor（全量消息存储 + 工具审计）
 
@@ -278,7 +283,7 @@ Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`�
 
 **核心职责**：当工具标记了 `returnDirect=true`（`@Tool(returnDirect=true)`，description 含 `[JSON]` 标记）时，工具结果不经过 LLM 处理直接返回前端；这类结果不流经内层 Advisor，需由本 Advisor 单独拦截并**双写**入库。
 
-**链路位置（2026-10 修正）**：本 Advisor 注册在 `HIGHEST_PRECEDENCE + 200`，即 `ToolCallingAdvisor`（`HIGHEST_PRECEDENCE + 300`）的**外层**、整条链最外端。此前 order=99/130 的版本落在工具调用内循环里，`after()` 永远只能看到各轮迭代的模型响应（finishReason 为 `tool_calls`/`stop`），`"returnDirect"` 从未命中——属于从未生效的死代码；正确位置必须在链头之外才能拦到直出结果。
+**链路位置**：本 Advisor 注册在 `HIGHEST_PRECEDENCE + 130`，即 `ToolSearchToolCallingAdvisor`（`HIGHEST_PRECEDENCE + 300`）的**外层**、整条链最外端。此前 order=99 的版本落在工具调用内循环里，`after()` 永远只能看到各轮迭代的模型响应（finishReason 为 `tool_calls`/`stop`），`"returnDirect"` 从未命中——属于从未生效的死代码；正确位置必须在链头之外才能拦到直出结果。
 
 **判断逻辑**：流式路径 `adviseStream` 中对 `chain.nextStream()` 的结果**逐元素检测**（`doOnNext`）——returnDirect 结果是 `ToolCallingAdvisor` 拼好的单个完整响应元素（非流式增量），当 `ChatGenerationMetadata.finishReason == ToolExecutionResult.FINISH_REASON`（值为 `"returnDirect"`）时命中；call 同步路径复用 `after()`。
 
@@ -288,6 +293,8 @@ Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`�
 | :--- | :--- | :--- |
 | MySQL `sys_chat_history` | `saveBatch`；`sequenceId` 由 Redis `INCR`（`SEQ_CHAT_MEMORY_KEY_PREFIX + conversationId`）生成；`content` 为完整工具 JSON（含 `data.tool` / `data.arguments`） | 前端历史展示（渲染表单/确认卡片） |
 | `SessionService`（JDBC 会话存储） | `appendEvent(SessionEvent)`，`sessionId = conversationId` | 内层 `SessionMemoryAdvisor` 拦不到 returnDirect 结果，session 缺口由这里补齐，后续轮次 LLM 可感知「刚才缺了什么字段 / 在等什么确认」，续接对话才有依据 |
+
+> **Spring AI 2.1 适配**：`SessionEventResponseIdGenerator` 已从 SDK 删除，`SessionEvent.Builder.id(...)` 仍保留。本 Advisor 改用 `UUID.randomUUID().toString()` 生成事件 ID。
 
 #### 2.3.3 VectorStoreChatMemoryAdvisor（长期语义记忆）
 
@@ -364,21 +371,24 @@ after() 阶段拿到本轮完整对话（用户消息 + AI 回复）
 
 #### 2.3.4 SessionMemoryAdvisor（近期上下文窗口记忆）
 
-**核心职责**：基于 Spring AI 2.0 原生会话 API（`SessionService` + `SessionMemoryAdvisor`）管理近期上下文窗口，**取代原自定义的 `RedisCachedAndMysqlMemoryRepository` + `SpringAiChatMemory` 双层存储方案**。
+**核心职责**：基于 Spring AI 2.1 原生会话 API（`SessionService` + `SessionMemoryAdvisor`）管理近期上下文窗口，**取代原自定义的 `RedisCachedAndMysqlMemoryRepository` + `SpringAiChatMemory` 双层存储方案**。
 
 **装配参数**（`ChatClientConfig.sessionMemoryAdvisor()`）：
 
 | 参数 | 值 | 说明 |
 | :--- | :--- | :--- |
 | `SessionService` | JDBC 仓储 | 会话持久化（`spring.ai.session.repository.jdbc.initialize-schema=always` 自动建表） |
-| `compactionTrigger` | `TurnCountTrigger(4)` | 每 4 轮对话触发一次压缩 |
-| `compactionStrategy` | `SlidingWindowCompactionStrategy(maxEvents=8)` | 滑动窗口压缩，保留最近 8 个事件 |
-| `order` | 101 | 在工具搜索之后、RAG 之前执行 |
+| `order` | `HIGHEST_PRECEDENCE + 120` | RAG 之后、工具调用内循环之前 |
 | `time-to-live` | 30d | 会话有效期（`spring.ai.session.time-to-live`，支持 ISO-8601） |
+| ~~`compactionTrigger`~~ | ~~`TurnCountTrigger(4)`~~ | **Spring AI 2.1 已从 Builder 移除**，需在业务侧显式调用 `SessionService.compact(...)`（见 7.3） |
+| ~~`compactionStrategy`~~ | ~~`SlidingWindowCompactionStrategy(maxEvents=8)`~~ | **Spring AI 2.1 已从 Builder 移除**，改由 `WindowCompactionStrategy` 在 `compact()` 时传入 |
+
+> **Spring AI 2.1 变更**：`SessionMemoryAdvisor.Builder` 仅保留 `order / scheduler / eventFilter / messageFilter / build`。原 `USER_ID_CONTEXT_KEY` 常量被移除，改由 `HistoryChatMemoryAdvisor.USER_ID_CONTEXT_KEY = "chat.user.id"` 本地约定，调用侧 `.param(...)` 注入。
 
 **与旧方案的区别**：
 - 旧：`MessageChatMemoryAdvisor` + 自实现 `ChatMemoryRepository`（Redis 缓存 + MySQL 回填 + fastjson2 `@type` 序列化），窗口大小由 `chat-memory.max-messages` 控制
-- 新：框架原生 `SessionService` 接管存储与生命周期，内置**轮次触发 + 滑动窗口压缩**，无需自建双层仓储；`chat-memory.max-messages` 配置已移除
+- 新：框架原生 `SessionService` 接管存储与生命周期；`chat-memory.max-messages` 配置已移除
+- **2.1 起**：压缩不再由 Advisor 自动触发，需要时应显式调用 `SessionService.compact(sessionId, trigger, strategy)`
 
 ### 2.4 会话管理与级联操作
 
@@ -432,15 +442,16 @@ after() 阶段拿到本轮完整对话（用户消息 + AI 回复）
 *   **隔离维度**：`userId`（用户维度的数据权限） + `conversationId`（单次会话维度的上下文连续性）。
 *   **实现机制**：
     *   当用户第一次输入内容进行请求，创建 conversationId 并与用户 id 建立关联关系
-    *   通过 `ChatMemory.CONVERSATION_ID` 上下文传递会话 ID（作为 `SessionMemoryAdvisor` / `HistoryAwareToolSearchAdvisor` 的 sessionId），通过 `SessionMemoryAdvisor.USER_ID_CONTEXT_KEY` 传递用户 ID
+    *   通过 `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` 上下文传递会话 ID，通过 `HistoryChatMemoryAdvisor.USER_ID_CONTEXT_KEY`（`"chat.user.id"`）传递用户 ID
     *   在所有存储层（SessionService JDBC 会话、MySQL `sys_chat_history` / `ai_agent_tool_call_log`、VectorStore）的数据写入时，必须带上 CONVERSATION_ID 与 userId
+    *   **Spring AI 2.1**：`CreateSessionRequest` 已不支持 `userId` 字段，用户归属通过 `metadata("userId", String.valueOf(userId))` 写入（`AiConversationServiceImpl` 与 `DirectToolInvokeService` 保持一致）
 
 #### 2.5.2 上下文窗口（近期记忆 - Window Memory）
 
 这是 AI "正在看"的内容，决定了对话的连续性。
 
-*   **实现**：由 Spring AI 2.0 原生 `SessionMemoryAdvisor` + `SessionService`（JDBC 仓储）承载，取代原 `MessageChatMemoryAdvisor` + `RedisCachedAndMysqlMemoryRepository` 自建双层存储。
-*   **压缩策略**：`TurnCountTrigger(4)` 每 4 轮触发一次压缩，`SlidingWindowCompactionStrategy(maxEvents=8)` 保留最近 8 个事件，超出部分自动压缩。
+*   **实现**：由 Spring AI 原生 `SessionMemoryAdvisor` + `SessionService`（JDBC 仓储）承载，取代原 `MessageChatMemoryAdvisor` + `RedisCachedAndMysqlMemoryRepository` 自建双层存储。
+*   **压缩策略（Spring AI 2.1 起）**：Advisor 不再内置自动压缩，原 `TurnCountTrigger(4)` + `SlidingWindowCompactionStrategy(maxEvents=8)` 已随 Builder 能力移除而失效；长会话需在业务侧显式调用 `SessionService.compact(...)`（见 7.3）。
 *   **存储与生命周期**：会话持久化到 JDBC（`initialize-schema=always` 自动建表），有效期 `time-to-live=30d`，过期自动清理。
 
 #### 2.5.3 向量库全量上下文（长期记忆 - Vector Memory）
@@ -462,7 +473,8 @@ after() 阶段拿到本轮完整对话（用户消息 + AI 回复）
 *   **作用**：供前端展示"历史会话列表"和"聊天详情"，支持分页、关键词搜索。
 *   **存储**：MySQL 业务表 `sys_chat_history`，包含 `conversation_id`、`content`、`sequence_id`、`type`、`timestamp`、`create_by`、`create_time`、`update_by`、`update_time` 等字段。
 *   **特点**：**全量永久存储**（除非用户主动删除），不进行滑动窗口截断。
-*   **重点类**：`HistoryChatMemoryAdvisor`。
+*   **工具执行过程回填（2026-11）**：`SysChatHistory` 增加非表字段 `toolCallLogs`。`selectSysChatHistoryByConversationId` 会按 `conversation_id` 查出该会话全部 `ai_agent_tool_call_log`，按 `create_time` 归入"最近一次提问"的轮次，整轮工具调用明细挂在**该轮最终助手回复**的 `toolCallLogs` 上；该轮无助手回复时挂到提问消息，会话无提问消息时挂到最后一条助手消息，保证明细不丢失。
+*   **重点类**：`HistoryChatMemoryAdvisor`、`SysChatHistoryServiceImpl`、`DirectToolInvokeService`。
 
 ### 2.6 RAG 检索引擎
 
@@ -897,6 +909,8 @@ LLM 决定调用工具
   └─ 结果返回 LLM（大数据被替换为 dataId 引用，节省 Token）
 ```
 
+> 确认卡片「同意」与表单提交不经过上述链路：工具名与参数已确定，前端直接调用 `POST /ai/tool/invoke`，跳过 RAG 与 ToolSearch（见 2.8.5）。
+
 #### 2.8.2 ToolSearch 工具动态检索流程
 
 **核心问题**：系统注册了大量 MCP 工具（部门 CRUD、用户 CRUD、角色 CRUD、NL2SQL、ECharts 等），如果每次请求都把所有工具定义传给 LLM，会导致：
@@ -904,7 +918,7 @@ LLM 决定调用工具
 - **模型幻觉**：工具过多时 LLM 容易选错工具或编造参数
 - **响应变慢**：Prompt 过长导致推理延迟增加
 
-**解决方案**：使用 Spring AI 2.0 的 `ToolSearchToolCallingAdvisor`（本项目采用其增强子类 **`HistoryAwareToolSearchAdvisor`**），采用 **"渐进式工具披露"（Progressive Tool Disclosure）** 模式——初始只给 LLM 一个内置的 `toolSearchTool`，由 LLM 按需主动搜索并发现业务工具。
+**解决方案**：使用 Spring AI 2.1 的 `ToolSearchToolCallingAdvisor`，采用 **"渐进式工具披露"（Progressive Tool Disclosure）** 模式——初始只给 LLM 一个内置的 `toolSearchTool`，由 LLM 按需主动搜索并发现业务工具。
 
 ##### 配置
 
@@ -928,7 +942,7 @@ spring:
 
 两种实现通过 `@ConditionalOnProperty` 切换，Bean 名称统一为 `toolIndex`，调用方无需感知差异。
 
-##### 完整流程（基于 Spring AI 2.0 源码分析）
+##### 完整流程（基于 Spring AI 2.1 源码分析）
 
 `ToolSearchToolCallingAdvisor` 是一个**递归 Advisor**（Recursive Advisor），会多次进入下游链路。核心机制是**工具的按需发现**，而非预先注入：
 
@@ -980,11 +994,11 @@ spring:
 │  │   ├─ LuceneToolIndex: 关键词匹配 + 相似度评分（阈值 0.3）       │
 │  │   └─ VectorToolIndex: 向量相似度检索（Weaviate）               │
 │  ├─ 返回 top 3 个匹配工具的定义（name + description + schema）    │
-│  │   例：userCrud、deptCrud、getMenuComponent                     │
+│  │   例：userCrud、deptCrud、getMenu                     │
 │  └─ 将这些工具定义动态扩展到下一轮请求的 tools 参数中               │
 │                                                                 │
 │  下一轮请求 LLM 收到的 tools：                                    │
-│  [toolSearchTool, userCrud, deptCrud, getMenuComponent]          │
+│  [toolSearchTool, userCrud, deptCrud, getMenu]          │
 │  ← 搜索到的 3 个 + 原有的 toolSearchTool                          │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -1063,7 +1077,7 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
   │
   ├─ ToolSearchToolCallingAdvisor 拦截调用
   │   └─ ToolIndex.search(query, maxResults=3)
-  │       └─ 返回匹配工具列表：[userCrud, deptCrud, getMenuComponent]
+  │       └─ 返回匹配工具列表：[userCrud, deptCrud, getMenu]
   │
   ├─ 【通道 1】ToolResponseMessage（对话历史）
   │   ├─ 将搜索结果序列化为 JSON 字符串，作为 toolSearchTool 的返回值
@@ -1071,7 +1085,7 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
   │   └─ LLM 在下一轮请求的对话历史中看到：
   │       "[{"name":"userCrud","description":"用户增删改查..."},
   │         {"name":"deptCrud","description":"部门增删改查..."},
-  │         {"name":"getMenuComponent","description":"获取菜单组件..."}]"
+  │         {"name":"getMenu","description":"获取菜单组件..."}]"
   │
   └─ 【通道 2】Tool Definitions（tools 参数）
       ├─ Advisor 内部维护"已发现工具"集合（Set<ToolCallback>）
@@ -1115,7 +1129,7 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
 
 ##### 三种搜索策略对比
 
-Spring AI 2.0 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
+Spring AI 2.1 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 
 | 策略 | 实现类 | 原理 | 适用场景 | 本项目配置 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -1124,7 +1138,7 @@ Spring AI 2.0 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 | **正则匹配** | `RegexToolIndex` | 正则表达式匹配工具名（如 `get_*_data`） | 工具名有明确命名模式 | 未使用 |
 
 **本项目选择逻辑**：
-- 默认使用 `LuceneToolIndex(0.3f)`：工具数量适中（10+），关键词匹配足够精准，无需额外向量库开销
+- 默认使用 `LuceneToolIndex(0.3f)`：工具数量适中（50+），关键词匹配足够精准，无需额外向量库开销
 - 开启向量库时切换到 `VectorToolIndex`：工具数量大幅增长后，语义检索优势更明显
 
 ##### 性能基准（Spring AI 官方数据）
@@ -1141,7 +1155,7 @@ Spring AI 2.0 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 
 ##### 递归 Advisor 机制
 
-`ToolSearchToolCallingAdvisor` 继承自 `ToolCallingAdvisor`，是 Spring AI 2.0 的**递归 Advisor**（Recursive Advisor）：
+`ToolSearchToolCallingAdvisor` 继承自 `ToolCallingAdvisor`，是 Spring AI 2.1 的**递归 Advisor**（Recursive Advisor）：
 
 ```
 用户请求 → Advisor 链 → ToolSearchToolCallingAdvisor → 下游链 → LLM
@@ -1169,61 +1183,50 @@ Spring AI 2.0 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 | 构建多 MCP Server 系统 | 工具定义非常精简 |
 | 遇到工具选择准确性问题 | |
 
-**本项目情况**：已注册 10+ 个 MCP 工具（7 个 CRUD + NL2SQL + ECharts + 业务聚合），且通过 MCP Gateway 可动态扩展，符合使用 ToolSearch 的条件。
+**本项目情况**：已注册 50+ 个 MCP 工具（10 个业务域 CRUD + 27 个批量方法 + 15 个只读查询 + 在线用户/公告已读 + NL2SQL + ECharts + 业务聚合），且通过 MCP Gateway 可动态扩展，符合使用 ToolSearch 的条件。
 
 ##### Advisor 链中的位置
 
 | 层 | Advisor | Order | 职责 |
 | :--- | :--- | :--- | :--- |
-| 最外层 | ReturnDirectChatMemoryAdvisor | `HIGHEST_PRECEDENCE+200` | returnDirect 工具结果拦截入库（详见 2.3.2） |
-| 工具循环 | ToolCallingAdvisor | `HIGHEST_PRECEDENCE+300` | 工具调用内循环（框架自动注册） |
-| 内层 1 | VectorStoreChatMemoryAdvisor | 100 | 长期语义记忆 |
-| 内层 2 | RagContextQueryAdvisor | 110 | 知识库上下文查询 |
-| 内层 3 | SessionMemoryAdvisor | 120 | 近期上下文窗口记忆 |
-| **内层 4** | **HistoryAwareToolSearchAdvisor** | **140** | **工具动态检索注入** |
-| 内层 5 | HistoryChatMemoryAdvisor | 150 | 全量记录 + 工具审计 + tool_call 事件推送 |
-| 内层 6 | SimpleLoggerAdvisor | 160 | 请求/响应日志 |
+| 最外层 | ReturnDirectChatMemoryAdvisor | `HIGHEST_PRECEDENCE + 130` | returnDirect 工具结果拦截入库（详见 2.3.2） |
+| 工具循环 | ToolSearchToolCallingAdvisor | `HIGHEST_PRECEDENCE + 300` | 工具动态检索 + 工具调用内循环 |
+| 内层 1 | VectorStoreChatMemoryAdvisor | `HIGHEST_PRECEDENCE + 100` | 长期语义记忆 |
+| 内层 2 | RagContextQueryAdvisor | `HIGHEST_PRECEDENCE + 110` | 知识库上下文查询 |
+| 内层 3 | SessionMemoryAdvisor | `HIGHEST_PRECEDENCE + 120` | 近期上下文窗口记忆 |
+| 内层 4 | HistoryChatMemoryAdvisor | `HIGHEST_PRECEDENCE + 310` | 全量记录 + 工具审计 + tool_call 事件推送 |
+| 内层 5 | SimpleLoggerAdvisor | 160 | 请求/响应日志 |
 
 **顺序设计要点**：
-- 工具搜索 Advisor order=140，通过 `HistoryAwareToolSearchAdvisor.newBuilder().advisorOrder(140)` 显式指定
-- 位于记忆 Advisor 之后：确保记忆已加载完成再搜索工具
-- 位于历史记录 Advisor（150）之前：确保 `HistoryChatMemoryAdvisor` 能拿到最终的工具调用信息写入审计日志
+- 工具搜索与工具调用内循环由 `ToolSearchToolCallingAdvisor` 在链头统一承载（`HIGHEST_PRECEDENCE + 300`），无需再单独设置 advisorOrder
+- 记忆类 Advisor 位于工具循环外层：请求进入工具循环前已完成 RAG 与记忆加载
+- `HistoryChatMemoryAdvisor`（`+310`）位于工具循环内层：能拿到每轮迭代的最终工具调用信息写入审计日志
 
-##### HistoryAwareToolSearchAdvisor（工具回调丢失修复）
+##### 跨轮工具回调可用性
 
-`ToolSearchToolCallingAdvisor` 的“渐进式工具披露”在**跨轮/历史压缩/多迭代**场景下存在缺陷：父类 `prepareIteration` 在**每一轮迭代**都会用重新计算的 `selectedToolCallbacks`（仅 `toolSearchTool` + 当前消息窗口内发现的工具）**整体覆盖** `options.toolCallbacks`。当会话历史被压缩或跨轮请求时，最初的搜索发现响应可能已不在窗口内，但 LLM 仍会从持久化历史里看到自己之前调用过某工具，于是直接复调——此时回调集合里没有它，报 `No ToolCallback found for tool name`。
+Spring AI 2.1 的 `ToolSearchToolCallingAdvisor` 已内置工具回调维持逻辑，本项目不再需要自定义子类兜底（原 `HistoryAwareToolSearchAdvisor` / `HistoryAwareToolCallingManager` 已移除）。
 
-`HistoryAwareToolSearchAdvisor` 采用**双层防护**修复：
-
-| 防护层 | 实现 | 作用 |
-| :--- | :--- | :--- |
-| **Prompt 侧** | `restoreHistoryReferencedTools()`（每轮 `doBeforeCall`/`doBeforeStream` 在父类覆盖之后执行） | 扫描历史 Assistant 消息里调用过的工具，把“当前回调集合缺失但原始集合存在”的工具定义补回，保证模型能合法看到并复调 |
-| **执行侧** | `HistoryAwareToolCallingManager`（装饰传给父类的 `ToolCallingManager`） | 无论父类内部循环覆盖多少次，真正 `executeToolCalls` 前依据 sessionId 从会话级全量注册表兜底补全回调 |
-
-**关键机制**：
-- `captureFullToolCallbacks()`：每轮在父类覆盖前捕获原始全量工具回调（name → callback），写入 context 并按 `sessionId` 注册到装饰 manager
-- `HistoryAwareToolCallingManager.augment()`：仅补“当前缺失”项，不整体塞回，保留渐进式披露的 token 优势
-- `evictSession()`：会话结束时 `unregister(sessionId)` 清理注册表，避免内存泄漏
-- 两层配合下：prompt 里默认仍只暴露已发现工具（保留 token 优势），而执行侧永远不缺 callback
+若后续升级后发现跨轮或历史压缩场景出现 `No ToolCallback found for tool name`，可按以下方向处理：
+- 调用侧通过 `.toolCallbacks(...)` 显式复用已发现的工具回调；
+- 对 `ToolSearchToolCallingAdvisor` 做委托式装饰，在 `prepareIteration` 之后补回缺失回调；
+- 或将工具直连执行（2.8.5）用于确定性续接场景，彻底绕开工具发现链路。
 
 ##### 关键类
 
 | 类/Bean | 职责 |
 | :--- | :--- |
-| `HistoryAwareToolSearchAdvisor` | **自定义**：继承 `ToolSearchToolCallingAdvisor`，双层防护修复跨轮/压缩丢失工具回调 |
-| `HistoryAwareToolCallingManager` | **自定义**：执行期兜底装饰器，按 sessionId 从全量注册表补回缺失回调 |
 | `ToolSearchToolCallingAdvisor` | 递归 Advisor，索引工具 + 注入 toolSearchTool + 拦截搜索调用 |
 | `ToolIndex` | 工具索引接口（`search(query, maxResults)`） |
 | `LuceneToolIndex` | Lucene 实现，本地倒排索引，阈值 0.3 |
 | `VectorToolIndex` | 向量库实现，基于 Weaviate 语义检索 |
 | `RegexToolIndex` | 正则实现，按工具名模式匹配（本项目未使用） |
-| `ChatClientConfig` | 配置类，注册 ToolIndex 和 HistoryAwareToolSearchAdvisor Bean |
+| `ChatClientConfig` | 配置类，注册 ToolIndex 与 ToolSearchToolCallingAdvisor Bean |
 
 ##### 效果对比
 
 | 指标 | 无 ToolSearch | 有 ToolSearch |
 | :--- | :--- | :--- |
-| LLM 看到的工具数 | 全部（10+ 个） | 初始 1 个（toolSearchTool），按需扩展 |
+| LLM 看到的工具数 | 全部（50+ 个） | 初始 1 个（toolSearchTool），按需扩展 |
 | Prompt Token 消耗 | 高（所有工具 Schema） | 低（仅 toolSearchTool + 搜索结果） |
 | 工具选择准确性 | 易混淆 | LLM 主动搜索，精准匹配 |
 | 新增工具影响 | 需重启，Token 持续增长 | 自动索引，影响小 |
@@ -1261,15 +1264,71 @@ ai:
 
 | 响应码 | data.type | 触发场景 | 前端行为 |
 | :--- | :--- | :--- | :--- |
-| `8002` | `form` | 缺 operationType / 缺必填字段 / 多条匹配需消歧 | 按 `data.fields` 渲染输入框（`values` 回填已有值），提交时把用户输入合并进 `data.arguments` 重放 `data.tool` |
-| `8003` | `confirm` | 增删改执行前的二次确认 | 渲染同意/取消按钮；点「同意」用 `data.arguments`（已含 `confirmed=true`）重放 `data.tool`，一次即执行 |
+| `8002` | `form` | 缺 operationType / 缺必填字段 / 多条匹配需消歧 | 按 `data.fields` 渲染输入框（`values` 回填已有值），提交时把用户输入合并进 `data.arguments`，调用 `POST /ai/tool/invoke` 直连 `data.tool` |
+| `8003` | `confirm` | 增删改执行前的二次确认 | 渲染同意/取消按钮；点「同意」用 `data.arguments`（已含 `confirmed=true`）调用 `POST /ai/tool/invoke`，一次即执行 |
 | `200` | - | 确认后执行成功 | 渲染结果卡片 |
 
 协议要点：
+- **确认/表单续接走直连接口**：用户点击同意或提交表单后，前端不再调用 `/ai/chat` 重新走 RAG + ToolSearch + LLM，而是携带 `data.tool` + `data.arguments` 调用 `POST /ai/tool/invoke`（详见 2.8.5），工具名与参数原样送达，避免模型改写参数
 - **form 的 `data.tool` / `data.arguments` 由 `ReturnDirectToolCallbackWrapper.enrichFormResult` 注入**（原始入参剔除 `confirmed`，重放时重新走确认流程——参数变更需再次确认）
 - **confirm 的 `arguments` 强制携带 `confirmed=true`**（BO 继承 `BaseConfirmBo`，散参数工具以方法级 `Boolean confirmed` 参数承载）
 - **工具执行顺序统一**：operationType 选择（表单）→ 必填字段补齐（表单）→ 用户确认（confirm）→ 执行
 - **执行中多匹配消歧**：确认后执行阶段发现多条匹配，返回 form（字段动态推导），用户补充后需对新参数再次确认——防止「确认删 A 实际删 B」的参数漂移事故
+
+#### 2.8.5 工具直连执行（跳过 RAG 与 ToolSearch，2026-11 新增）
+
+**背景**：确认卡片点击「同意」、表单补充字段提交时，工具名与参数已经确定。若仍调用 `/ai/chat`，会重复执行 RAG 检索、ToolSearch 工具索引检索与 LLM 决策，既慢又可能被模型改写参数。
+
+**接口**：
+
+```
+POST /ai/tool/invoke
+Content-Type: application/json
+
+{
+  "conversationId": "会话ID",
+  "toolName": "userCrud",
+  "arguments": { "operationType": "add", "userName": "zhangsan", "confirmed": true },
+  "userMessage": "确认执行「新增用户」",   // 可选：写入历史记录的用户消息文案
+  "traceId": "可选：串联工具审计日志"
+}
+```
+
+**核心类**：`DirectToolInvokeService`（端点由 `ChatAgent.invokeTool` 暴露）
+
+**处理流程**：
+
+```
+前端提交 toolName + arguments
+  │
+  ├─ 工具定位：AsyncMcpToolCallbackProvider → WrappedMcpToolCallbackProvider 包装
+  │   └─ 匹配顺序：精确 → 忽略大小写 → 后缀匹配（兼容 MCP 连接名前缀）
+  │       ├─ 多个命中：返回歧义 + 候选工具名
+  │       └─ 无命中：返回错误 + 可用工具名清单（便于排错）
+  │
+  ├─ 幂等保护：Redis SETNX（同会话 + 同工具 + 参数 MD5，3 秒窗口），防确认按钮重复点击
+  │
+  ├─ 直接执行 ToolCallback.call(argumentsJson)，不经过 LLM / RAG / ToolSearch
+  │   └─ 仍经 ReturnDirectToolCallbackWrapper：form 响应自动补 tool/arguments，支持递归续接
+  │
+  ├─ 数据补偿（不经过 Advisor 链，必须手动补，见 7.9）：
+  │   ├─ sys_chat_history：USER（确认文案）+ ASSISTANT（工具结果）两条，sequenceId 走同一 Redis 自增
+  │   ├─ ai_agent_tool_call_log：toolName / toolParams / resultDigest / status / costMs
+  │   └─ SessionService：findOrCreate + appendMessage，保证下一轮 LLM 知道刚执行了什么
+  │
+  └─ 原样返回工具结构 {code, msg, data}
+      ├─ 200：执行成功
+      └─ 8002 / 8003：仍需补字段 / 确认，前端继续渲染卡片
+```
+
+**状态判定**：`200`（成功）与 `8002 / 8003`（需继续交互）均记为 `SUCCESS`；其余业务码或抛异常记为 `FAILED`。
+
+**前端接入**：
+- `src/api/ai/aichat/chat.js` → `invokeToolDirectly(toolName, argsObj, conversationId, userMessage)`
+- `components/AiAssistant/index.vue`、`views/index.vue` 的 `replayInteractionTool()` 均改为单次 JSON 调用，不再消费 SSE
+- 返回值复用 `applyStructuredResult()` 渲染：8003/8002/200/500/8001 导航/9999 表格逻辑完全一致
+
+**相关接口（MCP 侧新增）**：`RemoteMenuService`（菜单 CRUD）、`RemoteUserOnlineService`（在线用户/强退）、`RemoteNoticeService`（公告已读）、`RemoteLogQueryService`（操作/登录日志），均为 mall-system 内部 API + Feign，且全部带 fallback。
 
 ---
 
@@ -1292,7 +1351,8 @@ com.mall.chatmcp
 │   ├── SysConfigBo.java                # 参数配置工具参数
 │   ├── SysDictTypeBo.java              # 字典类型工具参数
 │   ├── SysDictDataBo.java              # 字典数据工具参数
-│   └── SysJobBo.java                   # 定时任务工具参数
+│   ├── SysJobBo.java                   # 定时任务工具参数
+│   └── SysMenuBo.java                  # 菜单工具参数（菜单 CRUD）
 │   # 关系型 BO（权限/关联绑定参数，均按名称传参，不含 ID）
 │   ├── UserRoleBo.java                 # 用户-角色绑定（userName + roleNames[]）
 │   ├── UserDeptBo.java                 # 用户-部门绑定（userName + deptName）
@@ -1312,7 +1372,10 @@ com.mall.chatmcp
         ├── Nl2SqlToolServiceImpl.java     # 自然语言转 SQL
         ├── ConfigToolServiceImpl.java     # 系统参数配置 CRUD + 查询
         ├── DictToolServiceImpl.java       # 字典类型/字典数据 CRUD + 查询
-        └── JobToolServiceImpl.java        # 定时任务 CRUD + 状态修改 + 立即执行 + 日志查询
+        ├── JobToolServiceImpl.java        # 定时任务 CRUD + 状态修改 + 立即执行 + 日志查询
+        ├── QueryToolServiceImpl.java      # 只读查询工具（用户/角色/部门/岗位/字典/配置/公告/任务/日志/在线用户）
+        ├── MenuToolServiceImpl.java       # 菜单 CRUD（唯一性校验 + 上级环检测）
+        └── OnlineUserToolServiceImpl.java # 在线用户查询 / 强制下线
 ```
 
 ### 3.2 工具基类设计（模板方法模式）
@@ -1333,26 +1396,50 @@ com.mall.chatmcp
 | `buildField(bo, name, message)` | 生成表单字段元数据；**label 反射读取字段 `@JsonPropertyDescription` 并截断**（"用户账号，例如 zhangsan" → "用户账号"），inputType 统一 text |
 | `executeWithErrorHandling(callback, desc)` | 统一异常处理 + 耗时日志 |
 | `logOperation(type, name, result)` | 操作日志记录 |
+| `checkBatchSize(list, toolName)` | **批量工具规模校验**：上限 `MAX_BATCH_SIZE = 100`，超限直接返回错误，防止单次调用打爆下游 |
+| `BatchResult` / `batchResult(...)` | **批量执行汇总**：全部成功返回 `success`；部分失败返回 `error` 并携带成功项、失败项（含失败原因与原始下标），前端可直接展示明细 |
+
+> **BO 参数注解约定**：`bo/` 下所有工具参数类的实例字段统一标注 `@ToolParam(required = false)`。目的不是放宽业务校验（必填仍由 Bean Validation 的 `@NotBlank` / `@Size` 保证），而是让 MCP 生成的 JSON Schema 不把字段列为 `required`——否则"分步补字段"（8002）与批量部分字段场景会在参数绑定阶段就被框架拒绝，永远走不到 `validate` 的逻辑。
 
 ### 3.3 工具清单
 
 | 工具类 | 工具方法 | 说明 |
 | :--- | :--- | :--- |
 | `DeptToolServiceImpl` | `deptCrud` | 部门增删改，按名称查询而非 ID |
+| `DeptToolServiceImpl` | `batchAddDepts` / `batchUpdateDepts` / `batchDeleteDepts` | 部门批量增删改 |
 | `UserToolServiceImpl` | `userCrud` | 用户增删改 + 状态管理 |
+| `UserToolServiceImpl` | `batchAddUsers` / `batchUpdateUsers` / `batchDeleteUsers` | 用户批量增删改（默认密码 admin123、状态有效） |
 | `UserToolServiceImpl` | `resetUserPassword` | 重置用户密码（按用户名查找） |
 | `UserToolServiceImpl` | `changeUserStatus` | 修改用户状态（启用/停用） |
 | `UserToolServiceImpl` | `userRoleAuth` / `userPostAuth` / `userDeptAuth` | 用户角色/岗位/部门分配 |
 | `RoleToolServiceImpl` | `roleCrud` | 角色增删改 |
+| `RoleToolServiceImpl` | `batchAddRoles` / `batchUpdateRoles` / `batchDeleteRoles` | 角色批量增删改 |
 | `RoleToolServiceImpl` | `roleDeptAuth` / `roleMenuAuth` | 角色数据/菜单权限分配 |
 | `NoticePostToolServiceImpl` | `noticeCrud` / `postCrud` | 公告/岗位增删改 |
-| `OpenMenuToolServiceImpl` | `getMenuComponent` | 菜单导航 |
-| `DeptBizToolServiceImpl` | `createDeptWithAdmin` / `batchCreateDepts` | 业务聚合工具 |
+| `NoticePostToolServiceImpl` | `batchAddNotices` / `batchUpdateNotices` / `batchDeleteNotices` | 公告批量增删改 |
+| `NoticePostToolServiceImpl` | `batchAddPosts` / `batchUpdatePosts` / `batchDeletePosts` | 岗位批量增删改 |
+| `NoticePostToolServiceImpl` | `markNoticeRead` | 标记公告已读（幂等） |
+| `OpenMenuToolServiceImpl` | `getMenu` | 菜单导航 |
+| `MenuToolServiceImpl` | `menuCrud` | 菜单增删改（名称/路由唯一、上级环检测、删除前校验子菜单与角色分配） |
+| `DeptBizToolServiceImpl` | `createDeptWithAdmin` / `batchCreateDepts` | 业务聚合工具（部门 + 管理员角色一站式创建） |
 | `Nl2SqlToolServiceImpl` | `nl2SqlQuery` | 自然语言转 SQL 查询 |
-| `ConfigToolServiceImpl` | `configCrud` / `configQuery` | 系统参数配置增删改 + 查询 |
-| `DictToolServiceImpl` | `dictTypeCrud` / `dictTypeQuery` | 字典类型增删改 + 查询 |
-| `DictToolServiceImpl` | `dictDataCrud` / `dictDataQuery` | 字典数据增删改 + 查询 |
-| `JobToolServiceImpl` | `jobCrud` / `jobQuery` / `jobLogQuery` | 定时任务增删改 + 状态修改 + 立即执行 + 日志查询 |
+| `ConfigToolServiceImpl` | `configCrud` | 系统参数配置增删改 |
+| `ConfigToolServiceImpl` | `batchAddConfigs` / `batchUpdateConfigs` / `batchDeleteConfigs` | 参数配置批量增删改（configType 默认 N） |
+| `DictToolServiceImpl` | `dictTypeCrud` / `dictDataCrud` | 字典类型 / 字典数据增删改 |
+| `DictToolServiceImpl` | `batchAddDictTypes` / `batchUpdateDictTypes` / `batchDeleteDictTypes` | 字典类型批量增删改 |
+| `DictToolServiceImpl` | `batchAddDictDatas` / `batchUpdateDictDatas` / `batchDeleteDictDatas` | 字典数据批量增删改 |
+| `JobToolServiceImpl` | `jobCrud` | 定时任务增删改 + 状态修改 + 立即执行 |
+| `JobToolServiceImpl` | `batchAddJobs` / `batchUpdateJobs` / `batchDeleteJobs` | 定时任务批量增删改（默认组 DEFAULT） |
+| `QueryToolServiceImpl` | `queryUsers` / `queryRoles` / `queryDepts` / `queryPosts` | 只读查询：用户（支持部门名筛选、剔除 password）/ 角色 / 部门（默认全量）/ 岗位 |
+| `QueryToolServiceImpl` | `queryDictTypes` / `queryDictDatas` / `queryConfigs` / `queryNotices` | 只读查询：字典类型 / 字典数据（dictType 必传）/ 参数配置 / 公告 |
+| `QueryToolServiceImpl` | `queryJobs` / `queryJobLogs` / `queryOperLogs` / `queryLoginInfos` | 只读查询：任务 / 调度日志 / 操作日志 / 登录日志 |
+| `QueryToolServiceImpl` | `queryOnlineUsers` | 在线用户（支持用户名 / IP 筛选） |
+| `QueryToolServiceImpl` | `queryUserNotices` / `queryNoticeReadUsers` | 公告已读：某用户公告与未读数 / 某公告已读名单 |
+| `OnlineUserToolServiceImpl` | `forceLogoutOnlineUser` | 强制用户下线（按用户名定位，多会话时单选） |
+
+**查询工具统一约束**：`limit` 默认 20、上限 200；超过上限时提示"已返回前 N 条"；单个文本字段超 300 字符截断（操作日志入参/结果、任务异常堆栈等）；`Date` 统一格式化为 `yyyy-MM-dd HH:mm:ss`，`loginTime` 的 epoch 毫秒转可读时间。
+
+**批量工具统一约束**：单次上限 100 条；逐项校验，校验失败项计入失败明细而不中断整批；保留 `confirmed=false → 8003` 确认流程且提示语带数量；**尽力执行 + 汇总明细**（部分失败返回 `error`，携带成功项与失败原因）；批量循环内不返回 `formSelect`，歧义项写入失败信息并提示带 ID 重试。
 
 ### 3.4 工具设计规范
 
@@ -1432,6 +1519,8 @@ com.mall.chatmcp
 ```
 
 （form 的 `tool`/`arguments` 由聊天侧 `ReturnDirectToolCallbackWrapper` 注入，`arguments` 已剔除 `confirmed`——用户补充字段后重放需对新参数再次确认）
+
+**续接方式（2026-11 变更）**：前端拿到 confirm/form 后，不再把 `toolName` 拼进问题文本调用 `/ai/chat`，而是直接 `POST /ai/tool/invoke` 提交 `{toolName, arguments}`，跳过 RAG 与 ToolSearch（详见 2.8.5）。工具返回 8002/8003 时同样走该接口递归处理。
 
 ### 3.5 NL2SQL 工具
 
@@ -1709,21 +1798,19 @@ mcp:
 
 | 组件/类名 | 职责描述 | 备注 |
 | :--- | :--- | :--- |
-| `ReturnDirectChatMemoryAdvisor` | **自定义**：拦截 returnDirect 工具结果（form/confirm/执行 JSON），双写 MySQL + session | order=`HIGHEST_PRECEDENCE+200`（链最外层，必须在 ToolCallingAdvisor 外才能拦到直出结果，详见 2.3.2） |
-| `ToolCallingAdvisor` | 框架自动注册：工具调用内循环 | order=`HIGHEST_PRECEDENCE+300`（链头）；检测到下游 memory advisor 时自动关闭内部 conversationHistory |
-| `VectorStoreChatMemoryAdvisor` | **自定义**：长期语义记忆（userId 跨会话检索 + 异步写入 + Mem0 两阶段决策） | order=100，实现 BaseChatMemoryAdvisor，调用 smallChatClient 提取/决策记忆 |
-| `RagContextQueryAdvisor` | **自定义**：知识库上下文查询（RAG 检索 + 注入系统提示词 + 推送 rag_retrieve 事件） | order=110 |
-| `SessionMemoryAdvisor` | Spring AI 2.0 原生：近期上下文窗口记忆 + 滑动窗口压缩 | order=120，基于 SessionService（JDBC） |
-| `HistoryAwareToolSearchAdvisor` | **自定义**：继承 ToolSearchToolCallingAdvisor，双层防护修复跨轮/压缩丢失工具回调 | order=140 |
-| `HistoryAwareToolCallingManager` | **自定义**：执行期兜底装饰器，按 sessionId 补回缺失工具回调 | 装饰父类 ToolCallingManager |
-| `HistoryChatMemoryAdvisor` | **自定义**：全量聊天记录入库 + 工具调用审计日志 + tool_call 事件推送（处于工具循环内层，只处理各轮迭代响应） | order=150，流式拦截 ToolCall 事件 |
+| `ReturnDirectChatMemoryAdvisor` | **自定义**：拦截 returnDirect 工具结果（form/confirm/执行 JSON），双写 MySQL + session | order=`HIGHEST_PRECEDENCE + 130`（必须在 ToolCallingAdvisor 外才能拦到直出结果，详见 2.3.2） |
+| `ToolSearchToolCallingAdvisor` | Spring AI 原生（继承 `ToolCallingAdvisor`）：工具动态检索 + 工具调用内循环 | order=`HIGHEST_PRECEDENCE + 300`（链头） |
+| `VectorStoreChatMemoryAdvisor` | **自定义**：长期语义记忆（userId 跨会话检索 + 异步写入 + Mem0 两阶段决策） | order=`HIGHEST_PRECEDENCE + 100`，调用 smallChatClient 提取/决策记忆 |
+| `RagContextQueryAdvisor` | **自定义**：知识库上下文查询（RAG 检索 + 注入系统提示词 + 推送 rag_retrieve 事件） | order=`HIGHEST_PRECEDENCE + 110` |
+| `SessionMemoryAdvisor` | Spring AI 2.1 原生：近期上下文窗口记忆 | order=`HIGHEST_PRECEDENCE + 120`，基于 SessionService（JDBC）；2.1 起内置压缩已移除（见 7.3） |
+| `HistoryChatMemoryAdvisor` | **自定义**：全量聊天记录入库 + 工具调用审计日志 + tool_call 事件推送（处于工具循环内层，只处理各轮迭代响应） | order=`HIGHEST_PRECEDENCE + 310` |
 | `SimpleLoggerAdvisor` | 请求/响应日志 | order=160 |
 
 ### 5.2 存储与记忆
 
 | 组件/类名 | 职责描述 | 备注 |
 | :--- | :--- | :--- |
-| `SessionService` | Spring AI 2.0 原生会话服务（JDBC 仓储） | 取代原 `RedisCachedAndMysqlMemoryRepository` 双层存储 |
+| `SessionService` | Spring AI 2.1 原生会话服务（JDBC 仓储） | 取代原 `RedisCachedAndMysqlMemoryRepository` 双层存储 |
 | `smallChatClient` | **概述小模型** ChatClient Bean | 记忆提取/决策、会话标题生成 |
 | `AiAgentToolCallLog` / `IAiAgentToolCallLogService` | **新增**：工具调用审计日志实体与服务 | 落库 `ai_agent_tool_call_log`，与业务聊天记录解耦 |
 | `MemoryType` / `MemoryOperation` / `ExtractedMemory` | **新增**：Mem0 记忆模型枚举与提取产物 | PROFILE/FACT + ADD/UPDATE/DELETE/NOOP |
@@ -1735,7 +1822,8 @@ mcp:
 | `RagContextQueryAdvisor` | **自定义**：知识库上下文查询 Advisor，在请求链路内执行三步检索并注入系统提示词 | 参考 VectorStoreChatMemoryAdvisor 模式，推送 rag_retrieve 事件 |
 | `RagRetrieveContextService` | 三步检索：先查 tag 再执行（前置检查→反向匹配→内存模糊匹配→全量降级）→ knowledgeId 单重过滤向量检索 → Reranker 重排序 | 供外部 API（KbRagRetrieveApi）和 NL2SQL 工具（kbType=20）调用 |
 | `RerankerService` | 调用外部 Reranker 模型重排序 | 降级机制 |
-| `KbDocumentServiceImpl` | 文档上传流程编排（调用 ExtractorFactory + ChunkerFactory） | 责任精简：仅负责上传/删除/向量化流程，解析和分块已独立 |
+| `KbDocumentServiceImpl` | 文档上传流程编排（调用 ExtractorFactory + ChunkerFactory） | 责任精简：仅负责上传/删除/向量化流程，解析和分块已独立；**无长事务**，切片独立事务提交后再写向量，失败按 documentId 幂等清理 |
+| `KbDocumentChunkServiceImpl` | 切片 CRUD + 向量同步删除 | 向量库 `required=false`，删除前判空（未配置时跳过），向量删除失败只记日志不阻断主流程 |
 | `ExtractorFactory` | 文档提取器工厂（按文件后缀自动路由） | Spring Bean 自动发现所有 Extractor |
 | `AbstractTikaExtractor` | Tika 抽象基类（结构化 Markdown + 纯文本 + 输出上限降级） | PdfExtractor/WordExtractor/ExcelExtractor 共用 |
 | `WordExtractor` | Word 文档提取（docx: POI 本地解析; doc: Tika 回退） | 958 行，标题/列表/表格/图片 OCR |
@@ -1748,12 +1836,21 @@ mcp:
 | `SeparatorChunker` | 分隔符分块 @Order(20)（正则/字面量） | 超长块用 TokenTextSplitter 兜底细切 |
 | `TokenChunker` | Token 固定分块 @Order(30)（TokenTextSplitter） | 默认兜底分块策略 |
 
+**解析与切片近期修复（2026-11）**：
+- `MinerUService`：请求体改为 `Map` + Jackson 序列化（文件名含引号/反斜杠不再破坏 JSON）；上传失败不再整文件重传；ZIP 下载改用显式超时 `HttpClient` + `ZipInputStream` 流式解压（原 `RestClient.create()` 无超时且全量读入内存，大结果包有 OOM 风险）；轮询被中断时立即退出。
+- `KbDocumentServiceImpl.extractContent`：`http(s)://` 的 `SysFile.url`（MinIO 等对象存储）先下载到临时文件再解析、`finally` 删除，兼容非本地存储；本地路径行为不变。
+- `DocumentChunkPipeline.oversizedChunk`：语义分块返回空列表（如未装配 EmbeddingModel）时整块兜底，防止超长结构块被丢弃。
+- `SemanticChunker`：token 缓存上限 10000 → 2000（控制常驻堆占用）；`locateForward` 从上一条单元结束位置起搜，重复段落定位正确。
+- `SeparatorChunker`：合并条件放宽为「任一侧过小即可合并」，消除「大-小-大」夹心碎片。
+
 ### 5.4 工具编排
 
 | 组件/类名 | 职责描述 | 备注 |
 | :--- | :--- | :--- |
 | `WrappedMcpToolCallbackProvider` | MCP 工具包装器提供者 | 注入 dataCacheService |
 | `ReturnDirectToolCallbackWrapper` | 工具调用拦截器 | 输入/输出双向拦截 |
+| `DirectToolInvokeService` | **新增**：工具直连执行（跳过 RAG / ToolSearch / LLM） | 工具名多级匹配 + Redis 幂等 + 历史/审计/Session 补偿，详见 2.8.5 |
+| `ToolInvokeRequest` | **新增**：直连请求对象 | conversationId / toolName / arguments / userMessage / traceId |
 | `AgentEventSinkManager` | SSE 旁路事件管理 | 工具调用状态推送 |
 
 ### 5.5 MCP 工具服务
@@ -1763,9 +1860,12 @@ mcp:
 | `BaseToolServiceImpl` | 工具抽象基类（结构化返回协议 + crudGate + 动态字段推导） | 模板方法模式，详见 3.2 |
 | `Nl2SqlToolServiceImpl` | 自然语言转 SQL | LLM 生成 + 自我修正 + 远程执行 |
 | `DeptBizToolServiceImpl` | 部门业务聚合工具 | 多步操作封装为单一工具 |
-| `ConfigToolServiceImpl` | 系统参数配置 CRUD + 查询 | 按 configKey/configName 查询，不暴露 ID |
-| `DictToolServiceImpl` | 字典类型/字典数据 CRUD + 查询 | 支持 dictType/dictName/dictLabel 多维度查询 |
-| `JobToolServiceImpl` | 定时任务 CRUD + 状态修改 + 立即执行 + 日志查询 | 支持 add/update/delete/changeStatus/run 5 种操作 |
+| `ConfigToolServiceImpl` | 系统参数配置 CRUD + 批量 | 按 configKey/configName 查询，不暴露 ID；configType 默认 N |
+| `DictToolServiceImpl` | 字典类型/字典数据 CRUD + 批量 | 支持 dictType/dictName/dictLabel 多维度查询 |
+| `JobToolServiceImpl` | 定时任务 CRUD + 状态修改 + 立即执行 + 批量 | 支持 add/update/delete/changeStatus/run 5 种操作，默认组 DEFAULT |
+| `QueryToolServiceImpl` | **新增**：15 个只读查询工具 | 用户/角色/部门/岗位/字典/配置/公告/任务/日志/在线用户；`limit` 默认 20、上限 200，超长文本截断 300 字符 |
+| `MenuToolServiceImpl` | **新增**：菜单 CRUD | 名称/路由唯一 + 上级环检测 + 删除前检查子菜单与角色分配 |
+| `OnlineUserToolServiceImpl` | **新增**：在线用户强制下线 | 按用户名定位会话，多会话时单选 |
 | `McpServerConfig` | MCP Server 配置 | 工具注册 + sqlChatClient Bean |
 
 ### 5.6 MCP 网关服务
@@ -1998,13 +2098,22 @@ mcp:
 
 ### 7.3 会话记忆与压缩
 
-*   近期上下文由 `SessionMemoryAdvisor` + `SessionService`（JDBC）承载，`TurnCountTrigger(4)` 每 4 轮触发压缩，`SlidingWindowCompactionStrategy(maxEvents=8)` 保留最近 8 个事件。
-*   **开发建议**：调整压缩粒度时修改 `ChatClientConfig.sessionMemoryAdvisor()` 的 `TurnCountTrigger` / `maxEvents` 参数；会话有效期由 `spring.ai.session.time-to-live`（默认 30d）控制。
+*   近期上下文由 `SessionMemoryAdvisor` + `SessionService`（JDBC）承载。**Spring AI 2.1 起 Advisor 不再内置压缩**：`Builder` 的 `compactionTrigger` / `compactionStrategy` 已移除，当前实现只设置 `order`，会话不会自动压缩。
+*   **如需压缩需显式调用**（示例，可在轮次达到阈值时由业务侧触发）：
+
+```java
+sessionService.compact(conversationId,
+    new TurnCountTrigger(4),
+    WindowCompactionStrategy.builder().lastEvents(8).build());
+```
+
+*   **开发建议**：会话有效期由 `spring.ai.session.time-to-live`（默认 30d）控制；长会话务必补上显式压缩，否则事件会持续累积、影响上下文窗口与查询性能。
 
 ### 7.4 事务一致性
 
 *   MySQL 全量表（`sys_chat_history`）、会话表（`SessionService` JDBC）与工具审计表（`ai_agent_tool_call_log`）不在同一个事务中。如果全量入库成功但会话写入失败，用户可能看到历史记录但 AI "失忆"。
 *   **优化**：优先保证会话写入成功，全量入库/审计入库失败可记录日志异步重试。
+*   **知识库文档处理（2026-11 修复）**：`KbDocumentServiceImpl.insertKbDocument` 已移除类级长事务——文档行先独立提交，处理失败时"失败状态"才能持久化（否则随事务回滚丢失）；切片写库用 `TransactionTemplate` 独立事务批量提交，**向量写入放在 DB 提交之后**，避免 VectorStore 不可回滚产生孤儿向量；失败时 `cleanupFailedDocument` 按 documentId 幂等清理切片与向量，并把文档置为失败。
 
 ### 7.5 工具调用安全
 
@@ -2039,6 +2148,17 @@ MCP 工具调用存在**多层超时**，需逐层配置避免"上层先超时"�
 *   **渲染告警**：渲染后残留 `{{xxx}}` 占位符会输出告警日志，用于排查漏传变量。
 *   **轮询频率**：SDK 默认每 10 秒轮询一次 Nacos（`DEFAULT_AI_CACHE_UPDATE_INTERVAL=10000ms`），即使 Prompt 未修改（304）也会持续请求。通过 `prompt-cache-update-interval`（默认 60000ms）调低频率，避免日志刷屏与无效请求。
 *   **配置迁移**：mall-ai-mcp-server / mall-ai-mcp-gateway 的 `spring.ai.*` 配置已迁移至 Nacos 配置中心（`{服务名}-dev.yml`），修改配置需在 Nacos 控制台操作并发布。
+*   **2.1 SDK 变更**：Nacos Client 3.3.0 移除了 `Prompt.render()` 与 `JacksonUtils`。`NacosPromptRegistry` 改为本地 `{{var}}` 模板渲染（先填 `PromptVariable` 默认值，再由调用方变量覆盖，未命中的占位符保留并告警）；JSON 序列化改用 `JsonUtils` + `NacosTypeReference`。
+
+### 7.9 工具直连执行注意事项（2026-11 新增）
+
+*   **三处写入不可漏**：直连不经过 Advisor 链，`DirectToolInvokeService.record()` 必须同时完成 `sys_chat_history`（USER + ASSISTANT 两条）、`ai_agent_tool_call_log`、`SessionService.appendMessage`。少写 Session 会导致下一轮对话模型"失忆"。
+*   **幂等窗口**：Redis key 为 `ai:tool:invoke:{conversationId}:{toolName}:{argsMd5}`，TTL 3 秒。参数不同的连续调用不会被误拦；若业务需要更长防抖窗口，调整 `IDEMPOTENT_TTL`。
+*   **工具名匹配**：精确 → 忽略大小写 → 后缀匹配。后缀匹配用于兼容 MCP 连接名前缀（如 `gateway_userCrud` 命中 `userCrud`）；出现歧义时接口返回候选列表，不会盲选。
+*   **递归续接**：工具返回 8002/8003 时前端继续渲染卡片，再次提交仍走同一接口，无需切回 `/ai/chat`。
+*   **不自动补 confirmed**：直连按 `arguments` 原样执行。确认卡片已含 `confirmed=true`；表单提交不含，故写操作会正常返回一次 8003 让用户二次确认，属于预期行为。
+*   **MCP 不可用时**：`mcpAsyncToolCallbacks` 不存在（`mcp.client.enabled=false`）时接口返回"工具当前不可用"，不会 NPE。
+*   **历史可见性**：直连写入的用户消息是「确认执行「xxx」」这类可读文案（非 JSON），历史加载后会作为正常用户气泡展示。
 
 
 # 整个响应式流程（纯流程版）

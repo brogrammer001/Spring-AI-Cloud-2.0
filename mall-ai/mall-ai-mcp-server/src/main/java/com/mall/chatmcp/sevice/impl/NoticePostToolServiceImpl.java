@@ -6,8 +6,10 @@ import com.mall.common.core.domain.R;
 import com.mall.common.core.web.domain.AjaxResult;
 import com.mall.system.api.RemoteNoticeService;
 import com.mall.system.api.RemotePostService;
+import com.mall.system.api.RemoteUserService;
 import com.mall.system.api.domain.SysNotice;
 import com.mall.system.api.domain.SysPost;
+import com.mall.system.api.domain.SysUser;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.BeanUtils;
@@ -27,6 +29,9 @@ public class NoticePostToolServiceImpl extends BaseToolServiceImpl {
 
     @Autowired
     private RemotePostService remotePostService;
+
+    @Autowired
+    private RemoteUserService remoteUserService;
 
     @Autowired
     public void setValidator(Validator validator) {
@@ -471,5 +476,79 @@ public class NoticePostToolServiceImpl extends BaseToolServiceImpl {
             }
             return batch.toResult();
         }, "批量修改岗位");
+    }
+
+    @Tool(description = "将公告标记为某用户已读。参数：用户名(userName)，以及公告ID(noticeId)或公告标题(noticeTitle)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    public AjaxResult markNoticeRead(
+            @ToolParam(description = "用户名，精确匹配") String userName,
+            @ToolParam(required = false, description = "公告ID，优先使用") Long noticeId,
+            @ToolParam(required = false, description = "公告标题，模糊匹配") String noticeTitle,
+            @ToolParam(description = "用户确认标志，用户在前端点击同意按钮后为true，AI不要自行设置该值") Boolean confirmed) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("userName", userName);
+        values.put("noticeId", noticeId);
+        values.put("noticeTitle", noticeTitle);
+        if (userName == null || userName.isEmpty()) {
+            return formMissing("用户名不能为空，请补充", values, "userName");
+        }
+        if (noticeId != null) {
+            if (!Boolean.TRUE.equals(confirmed)) {
+                return confirmResult("markNoticeRead", "update", "确认标记公告已读",
+                    "即将为用户「" + userName + "」标记所选公告为已读，请确认是否继续。", values);
+            }
+            return executeWithErrorHandling(() -> doMarkRead(userName, noticeId), "标记公告已读");
+        }
+        if (noticeTitle == null || noticeTitle.isEmpty()) {
+            return formMissing("必须提供公告ID(noticeId)或公告标题(noticeTitle)，请补充", values, "noticeTitle");
+        }
+        if (!Boolean.TRUE.equals(confirmed)) {
+            return confirmResult("markNoticeRead", "update", "确认标记公告已读",
+                "即将为用户「" + userName + "」标记公告「" + noticeTitle + "」为已读，请确认是否继续。", values);
+        }
+        return executeWithErrorHandling(() -> {
+            Long userId = resolveUserIdByName(userName);
+            if (userId == null) {
+                return AjaxResult.error("用户不存在：" + userName);
+            }
+            SysNotice query = new SysNotice();
+            query.setNoticeTitle(noticeTitle);
+            R<List<SysNotice>> noticesResult = remoteNoticeService.getNoticeList(query);
+            List<SysNotice> notices = noticesResult.getCode() == 200 && noticesResult.getData() != null
+                ? noticesResult.getData() : List.of();
+            if (notices.isEmpty()) {
+                return AjaxResult.error("公告不存在：" + noticeTitle);
+            }
+            if (notices.size() > 1) {
+                return formSelect("查询到 " + notices.size() + " 个公告，请选择要标记已读的公告：",
+                    values, notices, SysNotice::getNoticeId, this::noticeLabel, "noticeId", "公告");
+            }
+            return doMarkRead(userName, notices.getFirst().getNoticeId());
+        }, "标记公告已读");
+    }
+
+    private AjaxResult doMarkRead(String userName, Long noticeId) {
+        Long userId = resolveUserIdByName(userName);
+        if (userId == null) {
+            return AjaxResult.error("用户不存在：" + userName);
+        }
+        R<Boolean> result = remoteNoticeService.markRead(noticeId, userId);
+        return result.getCode() == 200 && Boolean.TRUE.equals(result.getData())
+            ? AjaxResult.success("已为用户「" + userName + "」标记为已读")
+            : AjaxResult.error(result.getMsg());
+    }
+
+    /** 按用户名精确解析用户ID，找不到返回 null */
+    private Long resolveUserIdByName(String userName) {
+        SysUser query = new SysUser();
+        query.setUserName(userName);
+        R<List<SysUser>> result = remoteUserService.getUserList(query);
+        if (result.getCode() == 200 && result.getData() != null) {
+            return result.getData().stream()
+                .filter(u -> userName.equals(u.getUserName()))
+                .map(SysUser::getUserId)
+                .findFirst()
+                .orElse(null);
+        }
+        return null;
     }
 }

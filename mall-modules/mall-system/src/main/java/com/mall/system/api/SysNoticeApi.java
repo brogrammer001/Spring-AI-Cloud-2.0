@@ -4,11 +4,13 @@ import com.mall.common.core.domain.R;
 import com.mall.common.core.web.controller.BaseController;
 import com.mall.common.security.annotation.InnerAuth;
 import com.mall.system.api.domain.SysNotice;
+import com.mall.system.service.ISysNoticeReadService;
 import com.mall.system.service.ISysNoticeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/notice")
@@ -16,6 +18,9 @@ public class SysNoticeApi extends BaseController {
 
     @Autowired
     private ISysNoticeService noticeService;
+
+    @Autowired
+    private ISysNoticeReadService noticeReadService;
 
     @PostMapping("/list")
     @InnerAuth
@@ -47,6 +52,45 @@ public class SysNoticeApi extends BaseController {
     @InnerAuth
     public R<Boolean> deleteNotice(@PathVariable("noticeId") Long noticeId) {
         return R.ok(noticeService.deleteNoticeById(noticeId) > 0);
+    }
+
+    /**
+     * 查询某用户未读公告数量
+     */
+    @GetMapping("/read/unreadCount/{userId}")
+    @InnerAuth
+    public R<Integer> unreadCount(@PathVariable("userId") Long userId) {
+        return R.ok(noticeReadService.selectUnreadCount(userId));
+    }
+
+    /**
+     * 查询公告列表并标记该用户已读状态
+     */
+    @GetMapping("/read/listWithStatus")
+    @InnerAuth
+    public R<List<SysNotice>> listWithReadStatus(@RequestParam("userId") Long userId,
+                                                 @RequestParam(value = "limit", defaultValue = "50") int limit) {
+        return R.ok(noticeReadService.selectNoticeListWithReadStatus(userId, limit));
+    }
+
+    /**
+     * 标记公告已读（幂等）
+     */
+    @PostMapping("/read/mark")
+    @InnerAuth
+    public R<Boolean> markRead(@RequestParam("noticeId") Long noticeId, @RequestParam("userId") Long userId) {
+        noticeReadService.markRead(noticeId, userId);
+        return R.ok(true);
+    }
+
+    /**
+     * 查询已阅读某公告的用户列表
+     */
+    @GetMapping("/read/users/{noticeId}")
+    @InnerAuth
+    public R<List<Map<String, Object>>> readUsers(@PathVariable("noticeId") Long noticeId,
+                                                  @RequestParam(value = "searchValue", required = false) String searchValue) {
+        return R.ok(noticeReadService.selectReadUsersByNoticeId(noticeId, searchValue));
     }
 
 }

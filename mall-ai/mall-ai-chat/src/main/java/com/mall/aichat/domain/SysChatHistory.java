@@ -8,6 +8,7 @@ import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.builder.ToStringStyle;
 
 import java.util.Date;
+import java.util.List;
 
 /**
  * 【请填写功能名称】对象 sys_chat_history
@@ -58,12 +59,26 @@ public class SysChatHistory extends BaseEntity {
     @TableField(exist = false)
     private String userName;
 
+    /**
+     * 本条消息对应的工具调用明细（前端展示详细执行过程用，非表字段）
+     */
+    @TableField(exist = false)
+    private List<AiAgentToolCallLog> toolCallLogs;
+
     public String getUserName() {
         return userName;
     }
 
     public void setUserName(String userName) {
         this.userName = userName;
+    }
+
+    public List<AiAgentToolCallLog> getToolCallLogs() {
+        return toolCallLogs;
+    }
+
+    public void setToolCallLogs(List<AiAgentToolCallLog> toolCallLogs) {
+        this.toolCallLogs = toolCallLogs;
     }
 
     public String getId() {

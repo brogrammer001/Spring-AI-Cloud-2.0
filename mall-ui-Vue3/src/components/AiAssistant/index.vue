@@ -396,7 +396,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
 import router from '@/router'
 import { createEventStream } from '@/utils/chatStream'
-import { sendChatMessage, replayToolCall } from '@/api/ai/aichat/chat'
+import { sendChatMessage, invokeToolDirectly } from '@/api/ai/aichat/chat'
 import {
   create as createConversationApi,
   deleteByConversationId,
@@ -772,7 +772,10 @@ async function switchConversation(id) {
   try {
     const response = await getChatMemoryListByConversationId(id)
     if (response.data && Array.isArray(response.data)) {
-      const historyMessages = response.data.map(mapHistoryMessage)
+      // 过滤工具重放的 USER 消息（content 为含 toolName 的 JSON 字符串）：仅作为请求入参持久化，不属于用户可读消息
+      const historyMessages = response.data
+        .filter((item) => !(item.type === 'USER' && isToolReplayJson(item.content)))
+        .map(mapHistoryMessage)
       messages.value = historyMessages
       if (conv) conv.messages = historyMessages
     } else {
@@ -783,6 +786,46 @@ async function switchConversation(id) {
     messages.value = []
   }
   scrollToBottom(true)
+}
+
+/** 工具入参摘要：JSON 字符串转 "k=v, k2=v2" 形式，嵌套对象保持 JSON */
+function summarizeToolParams(paramsStr) {
+  if (!paramsStr || typeof paramsStr !== 'string') return ''
+  try {
+    const obj = JSON.parse(paramsStr)
+    if (!obj || typeof obj !== 'object') return ''
+    return Object.entries(obj)
+      .map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`)
+      .join(', ')
+  } catch (_) { return '' }
+}
+
+/** 历史记录中的 toolCallLogs（后端工具调用审计日志）还原为前端 toolCalls 结构，按工具名去重，历史均为已完成 */
+function mapToolCallLogs(logs) {
+  if (!Array.isArray(logs) || !logs.length) return []
+  const seen = new Set()
+  const result = []
+  logs.forEach((log) => {
+    if (!log || !log.toolName || seen.has(log.toolName)) return
+    seen.add(log.toolName)
+    result.push({
+      toolName: log.toolName,
+      description: summarizeToolParams(log.toolParams),
+      status: 'done',
+      startTime: log.createTime ? new Date(String(log.createTime).replace(' ', 'T')).getTime() : undefined
+    })
+  })
+  return result
+}
+
+/** 判断是否为工具重放的 question（JSON 字符串且含 toolName）：前端发送但不渲染为用户气泡，历史需过滤 */
+function isToolReplayJson(content) {
+  const raw = typeof content === 'string' ? content.trim() : content
+  if (!raw) return false
+  try {
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return !!obj && typeof obj === 'object' && typeof obj.toolName === 'string'
+  } catch (_) { return false }
 }
 
 /** 历史消息还原：toolCalls / ragRetrieve / 结构化结果 / 交互卡片 */
@@ -800,7 +843,9 @@ function mapHistoryMessage(item) {
   let result = null
 
   if (role === 'assistant') {
-    if (Array.isArray(item.toolCalls) && item.toolCalls.length) {
+    if (Array.isArray(item.toolCallLogs) && item.toolCallLogs.length) {
+      toolCalls = mapToolCallLogs(item.toolCallLogs)
+    } else if (Array.isArray(item.toolCalls) && item.toolCalls.length) {
       toolCalls = item.toolCalls.map((tc) => ({
         toolName: tc.toolName || tc.tool_name || tc.name || '未知工具',
         description: tc.description || tc.desc || '',
@@ -1564,7 +1609,8 @@ async function handleConfirmAction(messageIndex, approved) {
     ElMessage.error('工具名称缺失，无法重放')
     return
   }
-  await replayInteractionTool(messageIndex, interaction.tool, interaction.arguments || {})
+  await replayInteractionTool(messageIndex, interaction.tool, interaction.arguments || {},
+    `确认执行「${interaction.title || interaction.tool}」`)
 }
 
 async function handleFormSubmit(messageIndex) {
@@ -1583,7 +1629,8 @@ async function handleFormSubmit(messageIndex) {
     }
   }
   const mergedArgs = mergeInteractionArguments(interaction, formValues)
-  await replayInteractionTool(messageIndex, interaction.tool, mergedArgs)
+  await replayInteractionTool(messageIndex, interaction.tool, mergedArgs,
+    `提交「${interaction.title || interaction.tool}」表单`)
 }
 
 function handleFormCancel(messageIndex) {
@@ -1625,15 +1672,14 @@ async function notifyAiOfCancellation(interaction) {
   cacheActiveConversation()
 }
 
-async function replayInteractionTool(messageIndex, toolName, argsObj) {
+async function replayInteractionTool(messageIndex, toolName, argsObj, userMessage) {
   const sourceMsg = messages.value[messageIndex]
   if (!sourceMsg) return
 
   if (mockMode) {
-    ElMessage.warning('离线演示模式：未连接后端，已跳过工具重放')
+    ElMessage.warning('离线演示模式：未连接后端，已跳过工具执行')
     return
   }
-  sourceMsg.interaction.resolved = true
   if (isSending.value) {
     ElMessage.warning('正在处理中，请稍候')
     return
@@ -1642,40 +1688,42 @@ async function replayInteractionTool(messageIndex, toolName, argsObj) {
     ElMessage.error('会话 ID 丢失，请刷新页面重试')
     return
   }
+  // 校验通过后才标记卡片已处理，避免误导用户（原实现先置位再校验，失败时卡片不可再点）
+  sourceMsg.interaction.resolved = true
 
   messages.value.push({
     role: 'assistant',
     content: '',
     loading: true,
     error: '',
-    toolCalls: [],
+    toolCalls: [{ toolName, description: '直接执行已确认的工具', status: 'done', startTime: Date.now() }],
     toolDetailVisible: false
   })
   const index = messages.value.length - 1
   isSending.value = true
   scrollToBottom(true)
 
-  const controller = new AbortController()
-  abortController = controller
   try {
-    const response = await replayToolCall(toolName, argsObj, conversationId, controller.signal)
-    if (!response.ok) {
-      let errorMsg = `请求失败 (状态码: ${response.status})`
-      try {
-        const errorData = await response.json()
-        if (errorData && errorData.msg) errorMsg = errorData.msg
-      } catch (_) { /* 忽略非 JSON 错误体 */ }
-      throw new Error(errorMsg)
-    }
-    await consumeStream(response, index, controller)
+    // 直连接口：跳过 RAG 检索与 ToolSearch 选型，直接执行已知工具
+    const json = await invokeToolDirectly(toolName, argsObj, conversationId, userMessage)
+    const handled = applyStructuredResult(json, index)
+    let text = ''
+    if (handled.appendMsg) text += json.msg || ''
+    if (handled.extraText) text += handled.extraText
+    if (text) messages.value[index].content = text
   } catch (error) {
-    if (error.name === 'AbortError') return
+    const msg = messages.value[index]
+    if (msg) msg.error = error.message || '工具执行失败'
+  } finally {
     const msg = messages.value[index]
     if (msg) {
+      if (!msg.content && !msg.error && !msg.result && !msg.interaction && !(msg.dataTable && msg.dataTable.length)) {
+        msg.content = '(无返回内容)'
+      }
       msg.loading = false
-      msg.error = error.message || '工具重放失败'
     }
     isSending.value = false
+    scrollToBottom()
   }
   cacheActiveConversation()
 }

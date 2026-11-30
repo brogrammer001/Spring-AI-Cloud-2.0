@@ -439,7 +439,7 @@
 <script setup>
 import {computed, defineAsyncComponent, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch} from 'vue';
 import {ElMessage, ElMessageBox} from 'element-plus';
-import {sendChatMessage, replayToolCall} from '@/api/ai/aichat/chat';
+import {sendChatMessage, invokeToolDirectly} from '@/api/ai/aichat/chat';
 import {
   create as createConversationApi,
   deleteByConversationId,
@@ -985,6 +985,46 @@ const toggleToolDetail = (message) => {
   message.toolDetailVisible = !message.toolDetailVisible;
 };
 
+/** 工具入参摘要：JSON 字符串转 "k=v, k2=v2" 形式，嵌套对象保持 JSON */
+const summarizeToolParams = (paramsStr) => {
+  if (!paramsStr || typeof paramsStr !== 'string') return '';
+  try {
+    const obj = JSON.parse(paramsStr);
+    if (!obj || typeof obj !== 'object') return '';
+    return Object.entries(obj)
+      .map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`)
+      .join(', ');
+  } catch (e) { return ''; }
+};
+
+/** 历史记录中的 toolCallLogs（后端工具调用审计日志）还原为前端 toolCalls 结构，按工具名去重，历史均为已完成 */
+const mapToolCallLogs = (logs) => {
+  if (!Array.isArray(logs) || logs.length === 0) return [];
+  const seen = new Set();
+  const result = [];
+  logs.forEach((log) => {
+    if (!log || !log.toolName || seen.has(log.toolName)) return;
+    seen.add(log.toolName);
+    result.push({
+      toolName: log.toolName,
+      description: summarizeToolParams(log.toolParams),
+      status: 'done',
+      startTime: log.createTime ? new Date(String(log.createTime).replace(' ', 'T')).getTime() : undefined
+    });
+  });
+  return result;
+};
+
+/** 判断是否为工具重放的 question（JSON 字符串且含 toolName）：前端发送但不渲染为用户气泡，历史需过滤 */
+const isToolReplayJson = (content) => {
+  const raw = typeof content === 'string' ? content.trim() : content;
+  if (!raw) return false;
+  try {
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return !!obj && typeof obj === 'object' && typeof obj.toolName === 'string';
+  } catch (e) { return false; }
+};
+
 const switchConversation = async (id) => {
   if (activeId.value === id) return;
   // 切换前销毁旧 ECharts 实例，避免 DOM 已替换但实例残留导致内存泄漏
@@ -1013,7 +1053,10 @@ const switchConversation = async (id) => {
       }
       const response = await getChatMemoryListByConversationId(id);
       if (response.data && Array.isArray(response.data)) {
-        const historyMsgs = response.data.map(item => {
+        const historyMsgs = response.data
+          // 过滤工具重放的 USER 消息（content 为含 toolName 的 JSON 字符串）：仅作为请求入参持久化，不属于用户可读消息
+          .filter(item => !(item.type === 'USER' && isToolReplayJson(item.content)))
+          .map(item => {
           const role = item.type === 'USER' ? 'user' : 'assistant';
           let displayContent = item.content;
           let routeUrl = null;
@@ -1028,9 +1071,11 @@ const switchConversation = async (id) => {
           let interaction = null;
           let result = null;
 
-          // 从历史记录还原 toolCalls、ragRetrieve、interaction（优先独立字段，其次 metadata 内）
+          // 从历史记录还原 toolCalls、ragRetrieve、interaction（优先 toolCallLogs 审计日志，其次独立字段，再次 metadata 内）
           if (role === 'assistant') {
-            if (Array.isArray(item.toolCalls) && item.toolCalls.length > 0) {
+            if (Array.isArray(item.toolCallLogs) && item.toolCallLogs.length > 0) {
+              toolCalls = mapToolCallLogs(item.toolCallLogs);
+            } else if (Array.isArray(item.toolCalls) && item.toolCalls.length > 0) {
               toolCalls = item.toolCalls.map(tc => ({
                 toolName: tc.toolName || tc.tool_name || tc.name || '未知工具',
                 description: tc.description || tc.desc || '',
@@ -1372,7 +1417,8 @@ const handleConfirmAction = async (messageIndex, approved) => {
     return;
   }
 
-  await replayInteractionTool(messageIndex, toolName, args);
+  await replayInteractionTool(messageIndex, toolName, args,
+    `确认执行「${interaction.title || toolName}」`);
 };
 
 /**
@@ -1397,7 +1443,8 @@ const handleFormSubmit = async (messageIndex) => {
   }
 
   const mergedArgs = mergeInteractionArguments(interaction, formValues);
-  await replayInteractionTool(messageIndex, interaction.tool, mergedArgs);
+  await replayInteractionTool(messageIndex, interaction.tool, mergedArgs,
+    `提交「${interaction.title || interaction.tool}」表单`);
 };
 
 /**
@@ -1414,34 +1461,33 @@ const handleFormCancel = (messageIndex) => {
 };
 
 /**
- * 通用重放方法：调用 replayToolCall → 消费 SSE 流 → 新增 assistant 消息承接后续回复
- * 新消息自动追加到 messages 末尾，由 SSE 事件处理逻辑填充内容
+ * 通用执行方法：调用 invokeToolDirectly → 直接执行已知工具 → 新增 assistant 消息承接结果
+ * 工具名与参数已确定，跳过 RAG 检索与 ToolSearch 选型，不再走 chat 流式链路
  */
-const replayInteractionTool = async (messageIndex, toolName, argsObj) => {
+const replayInteractionTool = async (messageIndex, toolName, argsObj, userMessage) => {
   const sourceMsg = messages.value[messageIndex];
   if (!sourceMsg) return;
 
   // 离线演示模式：后端不可达，不发起真实重放，仅提示（演示卡片保持可点击、状态不变）
   if (isMockEnabled()) {
-    ElMessage.warning('离线演示模式：未连接后端，已跳过工具重放');
+    ElMessage.warning('离线演示模式：未连接后端，已跳过工具执行');
     return;
   }
-
-  // 标记当前交互卡片已处理完成（防止双击重放）
-  sourceMsg.interaction.resolved = true;
 
   if (isLoading.value) {
     ElMessage.warning('正在处理中，请稍候');
     return;
   }
 
-  let currentConversationId = activeId.value;
+  const currentConversationId = activeId.value;
   if (!currentConversationId) {
     ElMessage.error('会话 ID 丢失，请刷新页面重试');
     return;
   }
+  // 校验通过后才标记卡片已处理，避免校验失败时卡片被锁死
+  sourceMsg.interaction.resolved = true;
 
-  // 先在当前 assistant 消息正文里追加一行提示，再新起一个 assistant 消息承接 SSE 输出
+  // 先在当前 assistant 消息正文里追加一行提示，再新起一个 assistant 消息承接执行结果
   sourceMsg.content += `\n\n✅ 已确认，正在执行「${toolName}」...`;
   sourceMsg.isLoading = false;
   sourceMsg.visibleChars = sourceMsg.content.length;
@@ -1452,202 +1498,37 @@ const replayInteractionTool = async (messageIndex, toolName, argsObj) => {
     isLoading: true,
     visibleChars: 0,
     isStreaming: true,
-    toolCalls: [],
+    toolCalls: [{ toolName, description: '直接执行已确认的工具', status: 'done', startTime: Date.now() }],
     ragRetrieve: null
   };
   messages.value.push(assistantMessage);
   scrollToBottom(true);
 
   isLoading.value = true;
-  controller = new AbortController();
   const newMsgIndex = messages.value.length - 1;
 
   try {
-    const response = await replayToolCall(toolName, argsObj, currentConversationId, controller.signal);
-
-    if (!response.ok) {
-      let errorMsg = `请求失败 (状态码: ${response.status})`;
-      try {
-        const errorData = await response.json();
-        if (errorData && errorData.msg) errorMsg = errorData.msg;
-      } catch (_) { /* 忽略 */ }
-      throw new Error(errorMsg);
-    }
-
-    // 复用 sendMessage 中同样的 SSE 事件监听逻辑
-    const es = createEventStream(response);
-    let pendingText = '';
-    let flushScheduled = false;
-    let contentStarted = false;
-
-    const flushText = () => {
-      flushScheduled = false;
-      if (!pendingText) return;
-      messages.value[newMsgIndex].content += pendingText;
-      messages.value[newMsgIndex].visibleChars = messages.value[newMsgIndex].content.length;
-      pendingText = '';
-    };
-    const scheduleFlush = () => {
-      if (flushScheduled) return;
-      flushScheduled = true;
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(flushText);
-      } else {
-        setTimeout(flushText, 16);
-      }
-    };
-    const appendText = (text) => {
-      if (!text) return;
-      pendingText += text;
-      scheduleFlush();
-      scrollToBottom();
-    };
-    const finishPendingTools = () => {
-      if (messages.value[newMsgIndex].toolCalls) {
-        messages.value[newMsgIndex].toolCalls.forEach(t => {
-          if (t.status === 'running') { t.status = 'done'; t.endTime = Date.now(); }
-        });
-      }
-    };
-    const finalize = () => {
-      flushText();
-      const m = messages.value[newMsgIndex];
-      // 仅当既无正文、也无结果条/交互卡片/数据表格时才提示"无返回内容"
-      if (m.content === '' && !m.result && !m.interaction && !(m.dataTable && m.dataTable.length)) {
-        m.content = '(无返回内容)';
-        m.visibleChars = 6;
-      }
-      finishPendingTools();
-      messages.value[newMsgIndex].isLoading = false;
-      messages.value[newMsgIndex].isStreaming = false;
-      scrollToBottom();
-    };
-
-    // 正文事件：与 sendMessage 里的 message 事件处理保持一致
-    es.addEventListener('message', (e) => {
-      const json = e.json;
-      if (!contentStarted) { contentStarted = true; finishPendingTools(); }
-
-      if (json && typeof json.content === 'string') {
-        const head = json.content.trimStart().charAt(0);
-        const nested = (head === '{' || head === '[') ? parseNestedJson(json.content) : null;
-        if (nested && nested.code !== undefined) {
-          const handled = applyStructuredResult(nested, newMsgIndex);
-          if (handled.appendMsg) appendText(nested.msg || '');
-          if (handled.extraText) appendText(handled.extraText);
-          messages.value[newMsgIndex].isLoading = false;
-          scrollToBottom();
-        } else {
-          appendText(json.content);
-        }
-        if (json.conversationId) messages.value[newMsgIndex].conversationId = json.conversationId;
-        return;
-      }
-      if (json && typeof json.text === 'string') { appendText(json.text); return; }
-      if (json && json.code !== undefined) {
-        const handled = applyStructuredResult(json, newMsgIndex);
-        if (handled.appendMsg) appendText(json.msg || '');
-        if (handled.extraText) appendText(handled.extraText);
-        messages.value[newMsgIndex].isLoading = false;
-        scrollToBottom();
-        return;
-      }
-      if (e.data && !json) appendText(e.data);
-    });
-
-    // tool_call / rag_retrieve 事件（复用 sendMessage 的简化版）
-    es.addEventListener('tool_call', (e) => {
-      const json = e.json;
-      const rawText = (json && typeof json.content === 'string') ? json.content : (e.data || '');
-      const toolMatch = rawText.match(/\[([^\]]+)\]/);
-      let toolName2 = '';
-      let desc = '';
-      if (toolMatch) {
-        toolName2 = toolMatch[1];
-        desc = rawText.replace(/^\s*正在为您调用工具[:：]\s*/, '').replace(/[，,]\s*请稍候\s*$/, '').trim();
-      } else {
-        toolName2 = rawText.trim();
-      }
-      if (!toolName2) toolName2 = '未知工具';
-      if (!messages.value[newMsgIndex].toolCalls) messages.value[newMsgIndex].toolCalls = [];
-      const exists = messages.value[newMsgIndex].toolCalls.some(t => t.toolName === toolName2);
-      if (!exists) {
-        messages.value[newMsgIndex].toolCalls.forEach(t => {
-          if (t.status === 'running') { t.status = 'done'; t.endTime = Date.now(); }
-        });
-        messages.value[newMsgIndex].toolCalls.push({
-          toolName: toolName2, description: desc, status: 'running', startTime: Date.now()
-        });
-      }
-      scrollToBottom();
-    });
-
-    es.addEventListener('rag_retrieve', (e) => {
-      const json = e.json;
-      const phase = (json && typeof json.content === 'string') ? json.content : (e.data || '');
-      if (phase === 'start' || phase === 'rag_retrieval') {
-        messages.value[newMsgIndex].ragRetrieve = { status: 'running', result: 'pending', startTime: Date.now() };
-      } else if (phase === 'success' || phase === 'rag_retrieved') {
-        messages.value[newMsgIndex].ragRetrieve = messages.value[newMsgIndex].ragRetrieve || { status: 'done', result: 'success', startTime: Date.now(), endTime: Date.now() };
-        messages.value[newMsgIndex].ragRetrieve.status = 'done';
-        messages.value[newMsgIndex].ragRetrieve.result = 'success';
-        messages.value[newMsgIndex].ragRetrieve.endTime = Date.now();
-      } else if (phase === 'empty') {
-        messages.value[newMsgIndex].ragRetrieve = messages.value[newMsgIndex].ragRetrieve || { status: 'done', result: 'empty', startTime: Date.now(), endTime: Date.now() };
-        messages.value[newMsgIndex].ragRetrieve.status = 'done';
-        messages.value[newMsgIndex].ragRetrieve.result = 'empty';
-        messages.value[newMsgIndex].ragRetrieve.endTime = Date.now();
-      }
-      scrollToBottom();
-    });
-
-    es.addEventListener('message_end', (e) => {
-      const json = e.json || {};
-      if (json.messageId) messages.value[newMsgIndex].messageId = json.messageId;
-      if (json.conversationId) messages.value[newMsgIndex].conversationId = json.conversationId;
-      const isTerminal = !!json.messageId || json.metadata !== undefined || !json.state;
-      if (isTerminal) { finalize(); es.close(); }
-    });
-    es.addEventListener('error', (e) => {
-      const state = (e.json && e.json.state) || '';
-      const errMsg = (e.json && (e.json.msg || e.json.message)) || '服务异常，请稍后重试';
-      appendText((messages.value[newMsgIndex].content ? '\n\n' : '') + (state ? `[错误 ${state}] ` : '') + errMsg);
-    });
-    es.addEventListener('stream_error', (e) => {
-      flushText();
-      if (e.error && e.error.name === 'AbortError') {
-        if (messages.value[newMsgIndex].content === '') {
-          messages.value[newMsgIndex].content = '已停止';
-          messages.value[newMsgIndex].visibleChars = 4;
-        }
-      } else {
-        messages.value[newMsgIndex].content = (e.error && e.error.message) || '连接中断';
-        messages.value[newMsgIndex].visibleChars = messages.value[newMsgIndex].content.length;
-      }
-    });
-    es.addEventListener('complete', finalize);
-
-    await es.start();
-    finalize();
+    // 直连接口：跳过 RAG 检索与 ToolSearch 选型，直接执行已知工具
+    const json = await invokeToolDirectly(toolName, argsObj, currentConversationId, userMessage);
+    const m = messages.value[newMsgIndex];
+    const handled = applyStructuredResult(json, newMsgIndex);
+    let text = '';
+    if (handled.appendMsg) text += json.msg || '';
+    if (handled.extraText) text += handled.extraText;
+    if (text) m.content = text;
   } catch (error) {
-    const lastMessage = messages.value[messages.value.length - 1];
-    if (error.name === 'AbortError') {
-      if (lastMessage.content === '') {
-        lastMessage.content = '已停止';
-        lastMessage.visibleChars = 4;
-      }
-    } else {
-      console.error('工具重放请求出错:', error);
-      lastMessage.content = error.message;
-      lastMessage.visibleChars = lastMessage.content.length;
-    }
+    console.error('工具直连执行出错:', error);
+    const m = messages.value[newMsgIndex];
+    m.content = error.message || '工具执行失败';
   } finally {
-    const lastMessage = messages.value[messages.value.length - 1];
+    const lastMessage = messages.value[newMsgIndex];
+    // 仅当既无正文、也无结果条/交互卡片/数据表格时才提示"无返回内容"
+    if (lastMessage.content === '' && !lastMessage.result && !lastMessage.interaction && !(lastMessage.dataTable && lastMessage.dataTable.length)) {
+      lastMessage.content = '(无返回内容)';
+    }
+    lastMessage.visibleChars = lastMessage.content.length;
     lastMessage.isLoading = false;
     lastMessage.isStreaming = false;
-    if (lastMessage.visibleChars < lastMessage.content.length) {
-      lastMessage.visibleChars = lastMessage.content.length;
-    }
     isLoading.value = false;
     controller = null;
     const currentConv = conversations.value.find(c => c.id === currentConversationId);

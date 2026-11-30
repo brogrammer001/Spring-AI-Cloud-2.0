@@ -1,4 +1,4 @@
-package com.mall.aichat.agent;
+package com.mall.aichat.service.impl;
 
 import com.mall.aichat.advisor.HistoryChatMemoryAdvisor;
 import com.mall.aichat.config.AgentEventSinkManager;

@@ -178,6 +178,10 @@ public class DocumentChunkPipeline {
 
     private List<Document> oversizedChunk(Document block, KbDocument kbDocument, int chunkSize) {
         List<Document> split = doSmartChunk(block, kbDocument, chunkSize);
+        // 语义分块开启但未装配 EmbeddingModel 等场景会返回空列表，整块兜底防止内容丢失
+        if (split.isEmpty()) {
+            return List.of(block);
+        }
         // 继承结构块的 title 元数据，二次切出的碎片也能按章节过滤
         Object title = block.getMetadata().get("title");
         if (title != null) {

@@ -131,15 +131,22 @@ public class SeparatorChunker implements Chunker {
     }
 
     /**
-     * 过小的块向前合并（在不超过 chunkSize 上限的前提下），统一 token 度量
+     * 过小的块合并（在不超过 chunkSize 上限的前提下），统一 token 度量：
+     * 前一块小或当前块小都向前合并，避免"大-小-大"结构在中间留下碎片小块
      */
     private List<String> mergeSmallChunks(List<String> chunks, int chunkSize) {
         List<String> merged = new ArrayList<>();
         for (String chunk : chunks) {
-            if (!merged.isEmpty()
-                && estimateTokens(merged.getLast()) < MIN_UNIT_TOKENS
-                && estimateTokens(merged.getLast() + MERGE_JOINER + chunk) <= chunkSize) {
-                merged.set(merged.size() - 1, merged.getLast() + MERGE_JOINER + chunk);
+            if (merged.isEmpty()) {
+                merged.add(chunk);
+                continue;
+            }
+            String last = merged.getLast();
+            int mergedTokens = estimateTokens(last + MERGE_JOINER + chunk);
+            boolean shouldMerge = mergedTokens <= chunkSize
+                && (estimateTokens(last) < MIN_UNIT_TOKENS || estimateTokens(chunk) < MIN_UNIT_TOKENS);
+            if (shouldMerge) {
+                merged.set(merged.size() - 1, last + MERGE_JOINER + chunk);
             } else {
                 merged.add(chunk);
             }

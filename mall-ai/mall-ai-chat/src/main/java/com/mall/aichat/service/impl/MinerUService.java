@@ -11,7 +11,6 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -51,16 +50,22 @@ public class MinerUService {
         String fileName = fileResource.getFilename();
         Objects.requireNonNull(fileName, "文件名不能为空，MinerU 靠后缀名判断文件类型");
 
-        // 注意：这里严格按照 MinerU 官方文档的结构 {"name": "...", "data_id": "..."} 构建
-        String jsonBody = String.format(
-            "{\"files\":[{\"name\":\"%s\",\"data_id\":\"%s\"}],\"model_version\":\"%s\",\"enable_formula\":true,\"enable_table\":true,\"language\":\"ch\"}",
-            fileName, java.util.UUID.randomUUID().toString(), modelVersion
+        // 按照 MinerU 官方文档的结构 {"name": "...", "data_id": "..."} 构建；
+        // 用 Map 交给 Jackson 序列化，避免文件名含引号/反斜杠时拼接 JSON 产生格式错误
+        Map<String, Object> requestBody = Map.of(
+            "files", List.of(Map.of(
+                "name", fileName,
+                "data_id", java.util.UUID.randomUUID().toString())),
+            "model_version", modelVersion,
+            "enable_formula", true,
+            "enable_table", true,
+            "language", "ch"
         );
 
         Map<String, Object> applyResp = minerURestClient.post()
             .uri("/api/v4/file-urls/batch")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(jsonBody)  // 直接发送 JSON 字符串
+            .body(requestBody)
             .retrieve()
             .body(Map.class);
 
@@ -87,28 +92,21 @@ public class MinerUService {
                 .uri(URI.create(uploadUrl))
                 .timeout(Duration.ofMinutes(10))
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
-                // 注意：移除手动设置的 Content-Length，HttpClient 会自动处理。
-                // 并且不要设置任何 Content-Type，让它保持为空，与 MinerU 签名一致。
+                // 不要设置任何 Content-Type，让它保持为空，与 MinerU 签名一致
                 .build();
 
-            HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            // 直接读取响应体：失败时无需整文件重传即可拿到 OSS 错误信息
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             int status = response.statusCode();
             if (status != 200 && status != 204) {
-                // 重新发送请求以获取错误信息（因为上一次 discarding 忽略了 body）
-                HttpResponse<String> errResp = httpClient.send(
-                    HttpRequest.newBuilder()
-                        .uri(URI.create(uploadUrl))
-                        .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
-                        .build(),
-                    HttpResponse.BodyHandlers.ofString());
-                throw new RuntimeException("文件上传失败，OSS 状态码: " + status + "，响应: " + errResp.body());
+                throw new RuntimeException("文件上传失败，OSS 状态码: " + status + "，响应: " + response.body());
             }
             log.info("文件 {} 上传完成，OSS 状态码: {}", fileName, status);
         } catch (Exception e) {
             throw new RuntimeException("文件上传失败", e);
         }
 
-        // 3. 轮询解析结果 (同样可以使用 Map 接收，或继续用之前的 Record)
+        // 3. 轮询解析结果
         return pollBatchResult(batchId, fileName);
     }
 
@@ -151,14 +149,21 @@ public class MinerUService {
                 throw new IllegalStateException("解析失败: " + target.get("err_msg"));
             }
 
-            sleep(pollIntervalMs);
+            if (!sleep(pollIntervalMs)) {
+                throw new IllegalStateException("轮询被中断，batchId=" + batchId);
+            }
         }
         throw new IllegalStateException("轮询超时，batchId=" + batchId);
     }
 
-    private void sleep(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException e) {
+    /** @return false 表示被中断（已恢复中断标志），调用方应立即退出 */
+    private boolean sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -174,51 +179,62 @@ public class MinerUService {
         }
 
         // 下载并解压 ZIP 获取 Markdown 文本
-        return downloadAndExtractInMemory(result.full_zip_url());
+        return downloadAndExtract(result.full_zip_url());
     }
 
     /**
-     * 下载 ZIP 到内存并提取内容
+     * 下载 ZIP 并流式解压提取内容。
+     * 与上传路径一致使用显式超时的 HttpClient（原 RestClient.create() 默认无超时，挂死时永久阻塞）；
+     * ZIP 走流式解压，不再全量 readAllBytes 进内存。
      */
-    private MinerUResult downloadAndExtractInMemory(String zipUrl) {
+    private MinerUResult downloadAndExtract(String zipUrl) {
+        HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(30))
+            .build();
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(zipUrl))
+            .timeout(Duration.ofMinutes(10))
+            .GET()
+            .build();
+
+        HttpResponse<InputStream> response;
         try {
-            byte[] zipBytes = RestClient.create()
-                .get()
-                .uri(URI.create(zipUrl))
-                .retrieve()
-                .body(byte[].class);
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (IOException e) {
+            throw new RuntimeException("下载 MinerU 结果 ZIP 失败", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("下载 MinerU 结果 ZIP 被中断", e);
+        }
+        if (response.statusCode() != 200) {
+            throw new RuntimeException("下载结果ZIP失败，状态码: " + response.statusCode());
+        }
 
-            if (zipBytes == null || zipBytes.length == 0) {
-                throw new RuntimeException("下载结果ZIP失败，内容为空");
-            }
+        String markdownContent = "";
+        List<MinerUResult.ImageData> images = new ArrayList<>();
 
-            String markdownContent = "";
-            List<MinerUResult.ImageData> images = new ArrayList<>();
+        try (ZipInputStream zis = new ZipInputStream(response.body())) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (!entry.isDirectory()) {
+                    String name = entry.getName();
+                    byte[] fileBytes = zis.readAllBytes();
 
-            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    if (!entry.isDirectory()) {
-                        String name = entry.getName();
-                        byte[] fileBytes = zis.readAllBytes();
-
-                        if (name.equals("full.md")) {
-                            markdownContent = new String(fileBytes, StandardCharsets.UTF_8);
-                        } else if (name.startsWith("images/") || name.contains("/images/")) {
-                            String fileName = name.substring(name.lastIndexOf("/") + 1);
-                            String mimeType = guessMimeType(fileName);
-                            images.add(new MinerUResult.ImageData(fileName, fileBytes, mimeType));
-                        }
+                    if (name.equals("full.md")) {
+                        markdownContent = new String(fileBytes, StandardCharsets.UTF_8);
+                    } else if (name.startsWith("images/") || name.contains("/images/")) {
+                        String fileName = name.substring(name.lastIndexOf("/") + 1);
+                        String mimeType = guessMimeType(fileName);
+                        images.add(new MinerUResult.ImageData(fileName, fileBytes, mimeType));
                     }
                 }
             }
-
-            log.info("MinerU 解析完成，提取到 Markdown 文本和 {} 张图片", images.size());
-            return new MinerUResult(markdownContent, images);
-
         } catch (IOException e) {
-            throw new RuntimeException("下载或解析 MinerU 结果 ZIP 失败", e);
+            throw new RuntimeException("解析 MinerU 结果 ZIP 失败", e);
         }
+
+        log.info("MinerU 解析完成，提取到 Markdown 文本和 {} 张图片", images.size());
+        return new MinerUResult(markdownContent, images);
     }
 
     private String guessMimeType(String fileName) {

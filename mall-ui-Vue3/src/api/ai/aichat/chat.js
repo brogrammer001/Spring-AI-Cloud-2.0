@@ -24,28 +24,29 @@ export async function sendChatMessage(question, conversationId, signal) {
 }
 
 /**
- * 重放工具调用（流式响应）
- * 当后端返回 code=8002/8003 需要用户补全字段或确认时，前端使用此接口携带工具名和参数重放。
- * 请求体与普通对话一致，仅 question 为工具调用信息的 JSON 字符串（toolName 合并进参数对象）：
- * {"deptName":"研发部","confirmed":true,"toolName":"deptCrud"}
+ * 直接执行工具（非流式）
+ * 确认卡片点击"同意"、或表单补充字段提交时调用：此时工具名与参数已确定，
+ * 后端直接执行目标工具，跳过 RAG 检索、ToolSearch 选型与 LLM 推理。
  *
  * @param {string} toolName   - 工具名称（如 "deptCrud"）
- * @param {object} argsObj    - 合并后的完整参数（含 confirmed=true、用户填的表单字段等）
+ * @param {object} argsObj    - 合并后的完整参数（确认场景含 confirmed=true）
  * @param {string} conversationId - 会话记忆ID
- * @param {AbortSignal} signal - 用于中止请求的信号
- * @returns {Response} fetch Response 对象
+ * @param {string} userMessage - 写入历史记录的用户消息文案（可选）
+ * @returns {Promise<object>} 工具原始返回结构 { code, msg, data }
  */
-export async function replayToolCall(toolName, argsObj, conversationId, signal) {
-  // 不额外传 arguments 参数：toolName 合并进参数对象后整体序列化为 JSON，放入 question
-  const payload = JSON.stringify({ ...(argsObj || {}), toolName })
-  const response = await fetch('/dev-api/ai-chat/ai/chat', {
+export async function invokeToolDirectly(toolName, argsObj, conversationId, userMessage) {
+  const response = await fetch('/dev-api/ai-chat/ai/tool/invoke', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
+      'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + getToken()
     },
-    body: `question=${encodeURIComponent(payload)}&conversationId=${conversationId}`,
-    signal
+    body: JSON.stringify({
+      conversationId,
+      toolName,
+      arguments: argsObj || {},
+      userMessage
+    })
   })
   if (!response.ok) {
     let errorMsg = `HTTP error! status: ${response.status}`
@@ -55,5 +56,5 @@ export async function replayToolCall(toolName, argsObj, conversationId, signal) 
     } catch (_) { /* 忽略非 JSON 错误体 */ }
     throw new Error(errorMsg)
   }
-  return response
+  return response.json()
 }

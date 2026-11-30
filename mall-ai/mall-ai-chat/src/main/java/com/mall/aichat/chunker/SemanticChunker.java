@@ -126,8 +126,9 @@ public class SemanticChunker implements Chunker {
     private static final Pattern SENTENCE_PATTERN = Pattern.compile("[^。！？!?；;]+[。！？!?；;]?\\s*");
 
     // ============ Token 缓存 ============
-    /** token 计算缓存：分块过程中同一短文本会被多次度量（分组/合并/重叠等），LRU 避免重复 encode */
-    private static final int TOKEN_CACHE_MAX_ENTRIES = 10_000;
+    /** token 计算缓存：分块过程中同一短文本会被多次度量（分组/合并/重叠等），LRU 避免重复 encode。
+     *  容量按内存预算收敛：2000 条 × 单条最长 8KB ≈ 最坏 32MB 堆，避免静态缓存膨胀 */
+    private static final int TOKEN_CACHE_MAX_ENTRIES = 2_000;
     /** 超过该字符长度的文本不入缓存：LRU 容量有限，大字符串会挤占缓存并增加内存压力 */
     private static final int TOKEN_CACHE_MAX_TEXT_LENGTH = 8192;
     private static final Map<String, Integer> TOKEN_CACHE = Collections.synchronizedMap(
@@ -276,10 +277,12 @@ public class SemanticChunker implements Chunker {
     }
 
     /**
-     * 从上一个单元的结束位置开始向后定位（游标递进，避免全文 indexOf 的 O(n²) 开销与重复段落误定位）
+     * 从上一条单元的结束位置开始向后定位（游标递进，避免全文 indexOf 的 O(n²) 开销与重复段落误定位）。
+     * 用结束位置而非 startIndex：重复段落会各自定位到正确的后续出现位置，而不是共享同一起点。
      */
     private int locateForward(String text, String target, List<SemanticUnit> units) {
-        int fromIndex = units.isEmpty() ? 0 : units.getLast().startIndex();
+        int fromIndex = units.isEmpty() ? 0
+            : units.getLast().startIndex() + units.getLast().text().length();
         int idx = text.indexOf(target, Math.max(0, fromIndex));
         return idx >= 0 ? idx : text.indexOf(target);
     }

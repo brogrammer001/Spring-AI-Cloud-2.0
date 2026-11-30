@@ -4,7 +4,11 @@ import com.mall.aichat.config.AgentEventSinkManager;
 import com.mall.aichat.constant.ChatConstants;
 import com.mall.aichat.domain.ChatRequest;
 import com.mall.aichat.domain.ChatStreamEvent;
+import com.mall.aichat.domain.ToolInvokeRequest;
+import com.mall.aichat.service.impl.ChatAgentService;
+import com.mall.aichat.service.impl.DirectToolInvokeService;
 import com.mall.common.core.utils.StringUtils;
+import com.mall.common.core.web.domain.AjaxResult;
 import com.mall.common.security.utils.SecurityUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +16,7 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,15 +38,28 @@ public class ChatAgent {
 
     private final ChatAgentService chatAgentService;
     private final AgentEventSinkManager agentEventSinkManager;
+    private final DirectToolInvokeService directToolInvokeService;
 
     /** 流式超时时间（秒），防止大模型卡死导致连接挂死 */
     @Value("${ai.chat.stream-timeout-seconds:600}")
     private long streamTimeoutSeconds;
 
     public ChatAgent(ChatAgentService chatAgentService,
-                     AgentEventSinkManager agentEventSinkManager) {
+                     AgentEventSinkManager agentEventSinkManager,
+                     DirectToolInvokeService directToolInvokeService) {
         this.chatAgentService = chatAgentService;
         this.agentEventSinkManager = agentEventSinkManager;
+        this.directToolInvokeService = directToolInvokeService;
+    }
+
+    /**
+     * 工具直连执行：确认卡片点击"同意"、或表单补充字段提交时调用。
+     * <p>工具名与参数已确定，直接执行目标 MCP 工具，跳过 RAG 检索与 ToolSearch 选型；
+     * 返回工具原始结构（code/msg/data），若仍为 8002/8003 前端可继续渲染表单或确认卡片。</p>
+     */
+    @PostMapping("/tool/invoke")
+    public AjaxResult invokeTool(@RequestBody ToolInvokeRequest request) {
+        return directToolInvokeService.invoke(request, SecurityUtils.getLoginUser().getUserid());
     }
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
