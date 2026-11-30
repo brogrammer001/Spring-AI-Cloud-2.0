@@ -5,16 +5,21 @@ import { getToken } from '@/utils/auth'
  * @param {string} question - 用户问题
  * @param {string} conversationId - 会话记忆ID
  * @param {AbortSignal} signal - 用于中止请求的信号
+ * @param {string} messageId - 一轮对话ID（可选，前端重试时复用同一ID，后端据此保证落库幂等）
  * @returns {Response} fetch Response 对象，可用于读取流式数据
  */
-export async function sendChatMessage(question, conversationId, signal) {
+export async function sendChatMessage(question, conversationId, signal, messageId) {
+  let body = `question=${encodeURIComponent(question)}&conversationId=${conversationId}`
+  if (messageId) {
+    body += `&messageId=${encodeURIComponent(messageId)}`
+  }
   const response = await fetch('/dev-api/ai-chat/ai/chat', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       'Authorization': 'Bearer ' + getToken()
     },
-    body: `question=${encodeURIComponent(question)}&conversationId=${conversationId}`,
+    body,
     signal
   })
   if (!response.ok) {

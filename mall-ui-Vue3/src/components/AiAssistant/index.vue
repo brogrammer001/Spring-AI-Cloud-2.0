@@ -35,7 +35,7 @@
               <circle cx="11.6" cy="17.4" r="2.3" fill="#3ddc84" />
               <circle cx="20.4" cy="17.4" r="2.3" fill="#3ddc84" />
             </svg>
-            <span>AI 智能客服</span>
+            <span :title="currentConversationTitle">{{ currentConversationTitle }}</span>
           </div>
           <button class="ai-icon-btn" type="button" title="最近对话" @pointerdown.stop @click="toggleHistory">
             <el-icon><ChatDotSquare /></el-icon>
@@ -100,7 +100,12 @@
               </svg>
             </div>
             <div class="ai-msg__main">
-              <div v-if="msg.role === 'user'" class="ai-msg__user">{{ msg.content }}</div>
+              <div v-if="msg.role === 'user'" class="ai-msg__user markdown-body" v-html="renderUserMessage(msg)"></div>
+              <!-- 发送失败：保留用户提问并提供重试（后端按轮次ID幂等，不会产生重复历史） -->
+              <div v-if="msg.role === 'user' && msg.status === 'FAILED'" class="ai-msg__failed">
+                <span>{{ msg.errorMsg || '发送失败' }}</span>
+                <button type="button" :disabled="isSending" @click="retryMessage(index)">重试</button>
+              </div>
 
               <template v-else>
                 <!-- 知识库检索 -->
@@ -173,6 +178,19 @@
                   <div v-if="msg.interaction.message" class="ai-interaction__message">{{ msg.interaction.message }}</div>
 
                   <template v-if="msg.interaction.type === 'confirm'">
+                    <div v-if="msg.interaction.fields && msg.interaction.fields.length && !msg.interaction.resolved"
+                         class="ai-interaction__form">
+                      <div class="ai-field__label">修改参数后执行（可选）</div>
+                      <div v-for="field in msg.interaction.fields" :key="field.name" class="ai-field">
+                        <label class="ai-field__label">{{ field.label || field.name }}</label>
+                        <input
+                          class="ai-field__input"
+                          :type="field.inputType === 'number' ? 'number' : 'text'"
+                          :disabled="msg.interaction.resolved"
+                          v-model="ensureFormData(index)[field.name]"
+                        />
+                      </div>
+                    </div>
                     <div class="ai-interaction__actions">
                       <button
                         class="ai-action-btn is-primary"
@@ -189,6 +207,42 @@
 
                   <template v-else-if="msg.interaction.type === 'form'">
                     <div class="ai-interaction__form">
+                      <template v-if="msg.interaction.mode === 'disambiguate'">
+                        <div class="ai-disambig__hint">{{ msg.interaction.message }}</div>
+                        <label
+                          v-if="msg.interaction.allowSelectAll && msg.interaction.candidates.length > 1 && !msg.interaction.resolved"
+                          class="ai-disambig__all"
+                        >
+                          <input type="checkbox" :checked="isAllSelected(index)" @change="toggleSelectAll(index)" />
+                          <span>全选（共 {{ msg.interaction.total }} 条）</span>
+                        </label>
+                        <div class="ai-disambig__list">
+                          <label v-for="c in msg.interaction.candidates" :key="c.id" class="ai-disambig__item">
+                            <input
+                              :type="msg.interaction.multiSelect ? 'checkbox' : 'radio'"
+                              :name="'ai-disambig-' + index"
+                              :value="c.id"
+                              :disabled="msg.interaction.resolved"
+                              :checked="isCandidateSelected(index, c.id)"
+                              @change="toggleCandidate(index, c.id)"
+                            />
+                            <span class="ai-disambig__label">{{ c.label }}</span>
+                            <span v-if="c.summary" class="ai-disambig__summary">{{ c.summary }}</span>
+                          </label>
+                        </div>
+                        <div v-if="msg.interaction.refineFields.length" class="ai-disambig__refine">
+                          <div class="ai-field__label">补充筛选条件（只填条件可重新查询）</div>
+                          <input
+                            v-for="f in msg.interaction.refineFields"
+                            :key="f.name"
+                            class="ai-field__input"
+                            :placeholder="f.label"
+                            :disabled="msg.interaction.resolved"
+                            v-model="ensureFormData(index)[f.name]"
+                          />
+                        </div>
+                      </template>
+                      <template v-else>
                       <div v-for="field in msg.interaction.fields" :key="field.name" class="ai-field">
                         <label class="ai-field__label">
                           {{ field.label || field.name }}
@@ -242,6 +296,7 @@
                         </div>
                         <span v-if="field.message" class="ai-field__hint">{{ field.message }}</span>
                       </div>
+                      </template>
                       <div class="ai-interaction__actions">
                         <button
                           class="ai-action-btn is-primary"
@@ -404,7 +459,7 @@ import {
 } from '@/api/ai/aichat/conversation'
 import { getChatMemoryListByConversationId } from '@/api/ai/aichat/history'
 import { isMockEnabled } from '@/utils/mock'
-import { md } from '@/utils/markdown'
+import { md, mdUser } from '@/utils/markdown'
 
 const STORAGE_BUBBLE = 'ai-assistant:bubble-pos'
 const BUBBLE_SIZE = 62
@@ -445,7 +500,13 @@ const panelOffset = ref({ x: 0, y: 0 }) // 手动拖动面板后相对默认锚�
 // 会话
 const conversations = ref([])
 const activeId = ref(null)
-let conversationsLoaded = false
+
+// 面板标题：与页面端聊天一致，展示当前会话标题；未选中会话时回退为产品名
+const currentConversationTitle = computed(() => {
+  if (!activeId.value) return 'AI 智能客服'
+  const conv = conversations.value.find((c) => c.id === activeId.value)
+  return (conv && conv.title) || 'AI 智能客服'
+})
 
 // 交互卡片表单数据：key = 消息索引
 const interactionFormData = reactive({})
@@ -693,7 +754,7 @@ async function openPanel() {
   await nextTick()
   // 面板渲染后按真实尺寸再次对齐悬浮球
   placePanelNearBubble()
-  if (!conversationsLoaded) loadConversations()
+  if (!isSending.value) loadConversations()
   scrollToBottom()
 }
 
@@ -705,7 +766,7 @@ function closePanel() {
 
 async function toggleHistory() {
   historyOpen.value = !historyOpen.value
-  if (historyOpen.value && !conversationsLoaded) await loadConversations()
+  if (historyOpen.value && !isSending.value) await loadConversations()
 }
 
 function newChat() {
@@ -728,15 +789,16 @@ function clearInteractionData() {
 
 // ---------------- 会话列表 ----------------
 async function loadConversations() {
-  conversationsLoaded = true
   if (mockMode) return
   try {
     const response = await fetchConversationListApi()
     if (response.data && Array.isArray(response.data)) {
+      // 刷新列表时保留本地已加载的消息缓存，避免当前会话内容丢失
+      const cachedMessages = new Map(conversations.value.map((c) => [c.id, c.messages || []]))
       conversations.value = response.data.map((item) => ({
         id: item.conversationId,
         title: item.title || '未命名对话',
-        messages: []
+        messages: cachedMessages.get(item.conversationId) || []
       }))
     }
   } catch (error) {
@@ -919,7 +981,9 @@ function mapHistoryMessage(item) {
           tool: d.tool,
           arguments: d.arguments || {},
           values: d.values || {},
+          fields: Array.isArray(d.fields) ? d.fields : [],
           operationType: d.operationType || (d.arguments && d.arguments.operationType) || '',
+          issuedAt: d.issuedAt || null,
           resolved: true,
           cancelled: false
         }
@@ -958,6 +1022,10 @@ function mapHistoryMessage(item) {
     ragRetrieve,
     interaction,
     result,
+    messageId: item.messageId || null,
+    turnId: item.messageId || null,
+    status: item.status || 'SUCCESS',
+    errorMsg: item.errorMsg || item.error_msg || null,
     loading: false,
     toolDetailVisible: false
   }
@@ -995,6 +1063,26 @@ const decodeEntities = (str) => str
   .replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"')
   .replace(/&#039;/g, "'")
+
+/** 用户消息渲染：与页面端聊天一致，走 mdUser（html:false 自动转义原生 HTML，防 XSS） */
+function renderUserMessage(message) {
+  const content = String(message.content ?? '')
+  try {
+    let body = content
+    // 修复未闭合代码块，避免流式/粘贴场景渲染错乱
+    if ((body.match(/```/g) || []).length % 2 !== 0) body += '\n```'
+    let html = mdUser.render(body)
+    // 表格包一层横向滚动容器，防止撑爆气泡
+    html = html.replace(/<table[^>]*>[\s\S]*?<\/table>/g, (match) => {
+      const styled = match.replace(/<t([hd])([^>]*)>/g, '<t$1$2 style="max-width: 260px; word-break: break-word; overflow-wrap: anywhere;">')
+      return `<div style="overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch;">${styled}</div>`
+    })
+    return html
+  } catch (error) {
+    console.error('用户消息 Markdown 渲染异常:', error)
+    return content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  }
+}
 
 function renderMessage(message) {
   try {
@@ -1075,7 +1163,7 @@ async function ensureConversation(question) {
   return id
 }
 
-async function send(override) {
+async function send(override, retryTurnId = null) {
   const text = (typeof override === 'string' ? override : draft.value).trim()
   if (isSending.value) return
   if (!text && !attachment.value) return
@@ -1084,7 +1172,10 @@ async function send(override) {
     ? `${text}${text ? '\n\n' : ''}[附件] ${attachment.value.name}`
     : text
 
-  messages.value.push({ role: 'user', content })
+  // 一轮对话ID：前端预生成，SSE message_start 回填后端值，失败重试时复用保证落库幂等
+  const turnId = retryTurnId || createTurnId()
+
+  messages.value.push({ role: 'user', content, turnId, status: 'PENDING' })
   draft.value = ''
   attachment.value = null
   if (inputRef.value) inputRef.value.style.height = 'auto'
@@ -1093,6 +1184,7 @@ async function send(override) {
   messages.value.push({
     role: 'assistant',
     content: '',
+    turnId,
     loading: true,
     error: '',
     toolCalls: [],
@@ -1117,7 +1209,7 @@ async function send(override) {
   abortController = controller
   try {
     await ensureConversation(content)
-    const response = await sendChatMessage(content, conversationId, controller.signal)
+    const response = await sendChatMessage(content, conversationId, controller.signal, turnId)
     if (!response.ok) throw new Error(`请求失败（状态码 ${response.status}）`)
     await consumeStream(response, index, controller)
   } catch (error) {
@@ -1127,10 +1219,31 @@ async function send(override) {
       msg.error = error.message || '发送失败，请稍后重试'
       msg.loading = false
     }
+    // 用户消息标为失败态，刷新后仍可见并支持重试
+    const userMsg = messages.value[index - 1]
+    if (userMsg && userMsg.role === 'user') {
+      userMsg.status = 'FAILED'
+      userMsg.errorMsg = error.message || '发送失败，请稍后重试'
+    }
     isSending.value = false
     abortController = null
   }
   cacheActiveConversation()
+}
+
+/** 生成一轮对话ID：前端预生成，SSE message_start 回填后端值，用于失败重试幂等 */
+function createTurnId() {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+  } catch (e) { /* 非安全上下文时降级 */ }
+  return `t-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+/** 失败消息重试：复用原轮次ID，后端按唯一键幂等，不会产生重复历史 */
+function retryMessage(index) {
+  const msg = messages.value[index]
+  if (!msg || msg.role !== 'user' || isSending.value) return
+  send(msg.content, msg.turnId || null)
 }
 
 /**
@@ -1191,6 +1304,18 @@ async function consumeStream(response, index, controller) {
     if (abortController === controller) abortController = null
     scrollToBottom()
   }
+
+  // 消息开始事件：回填后端分配的轮次ID（前端预生成，以后端为准），用于失败重试幂等
+  es.addEventListener('message_start', (e) => {
+    const json = e.json
+    if (!json) return
+    if (json.messageId) {
+      if (messages.value[index]) messages.value[index].turnId = json.messageId
+      const userMsg = messages.value[index - 1]
+      if (userMsg && userMsg.role === 'user') userMsg.turnId = json.messageId
+    }
+    if (json.conversationId) conversationId = json.conversationId
+  })
 
   es.addEventListener('message', (e) => {
     const json = e.json
@@ -1391,10 +1516,17 @@ function applyStructuredResult(json, messageIndex, autoOpenRoute = true) {
       arguments: data.arguments || {},
       operationType: data.operationType || (data.values && data.values.operationType) || '',
       submitText: data.submitText || '提交',
+      mode: data.mode || '',
+      candidates: Array.isArray(data.candidates) ? data.candidates : [],
+      multiSelect: !!data.multiSelect,
+      allowSelectAll: !!data.allowSelectAll,
+      refineFields: Array.isArray(data.refineFields) ? data.refineFields : [],
+      total: data.total || 0,
+      issuedAt: data.issuedAt || null,
       resolved: false,
       cancelled: false
     }
-    delete interactionFormData[messageIndex]
+    interactionFormData[messageIndex] = { __selected: [] }
     return { appendMsg: false, extraText: '' }
   }
 
@@ -1408,7 +1540,9 @@ function applyStructuredResult(json, messageIndex, autoOpenRoute = true) {
       tool: data.tool || lastToolNameOf(msgRef),
       arguments: data.arguments || {},
       values: data.values || {},
+      fields: Array.isArray(data.fields) ? data.fields : [],
       operationType: data.operationType || (data.arguments && data.arguments.operationType) || '',
+      issuedAt: data.issuedAt || null,
       resolved: false,
       cancelled: false
     }
@@ -1609,8 +1743,88 @@ async function handleConfirmAction(messageIndex, approved) {
     ElMessage.error('工具名称缺失，无法重放')
     return
   }
-  await replayInteractionTool(messageIndex, interaction.tool, interaction.arguments || {},
+  // 合并用户在确认卡片中修改过的参数（未修改则沿用原 arguments）
+  const editedArgs = {}
+  const formData = ensureFormData(messageIndex)
+  for (const field of interaction.fields || []) {
+    const value = formData[field.name]
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      editedArgs[field.name] = value
+    }
+  }
+  await replayInteractionTool(messageIndex, interaction.tool,
+    { ...(interaction.arguments || {}), ...editedArgs },
     `确认执行「${interaction.title || interaction.tool}」`)
+}
+
+function isCandidateSelected(idx, id) {
+  const selected = ensureFormData(idx).__selected || []
+  return selected.some((v) => String(v) === String(id))
+}
+
+function isAllSelected(idx) {
+  const msg = messages.value[idx]
+  const candidates = (msg && msg.interaction && msg.interaction.candidates) || []
+  const selected = ensureFormData(idx).__selected || []
+  return candidates.length > 0 && selected.length >= candidates.length
+}
+
+function toggleCandidate(idx, id) {
+  const msg = messages.value[idx]
+  if (!msg || !msg.interaction || msg.interaction.resolved) return
+  const formData = ensureFormData(idx)
+  const selected = formData.__selected || []
+  if (msg.interaction.multiSelect) {
+    formData.__selected = selected.some((v) => String(v) === String(id))
+      ? selected.filter((v) => String(v) !== String(id))
+      : [...selected, id]
+  } else {
+    formData.__selected = [id]
+  }
+}
+
+function toggleSelectAll(idx) {
+  const msg = messages.value[idx]
+  if (!msg || !msg.interaction || msg.interaction.resolved) return
+  const formData = ensureFormData(idx)
+  const candidates = msg.interaction.candidates || []
+  formData.__selected = isAllSelected(idx) ? [] : candidates.map((c) => c.id)
+}
+
+/**
+ * 消歧表单提交：补充筛选重新查询 / 单条处理 / 多选转批量删除
+ */
+async function submitDisambiguation(messageIndex, interaction, formValues) {
+  const selected = formValues.__selected || []
+  const refineValues = {}
+  for (const field of interaction.refineFields || []) {
+    const value = formValues[field.name]
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      refineValues[field.name] = String(value).trim()
+    }
+  }
+  const baseArgs = interaction.arguments && typeof interaction.arguments === 'object'
+    ? { ...interaction.arguments } : {}
+
+  if (Object.keys(refineValues).length && selected.length === 0) {
+    await replayInteractionTool(messageIndex, interaction.tool, { ...baseArgs, ...refineValues },
+      `按条件重新查询「${interaction.title || interaction.tool}」`)
+    return
+  }
+  if (selected.length === 0) {
+    ElMessage.warning('请勾选记录，或补充筛选条件重新查询')
+    return
+  }
+  if (selected.length === 1) {
+    const fieldName = (interaction.fields && interaction.fields[0] && interaction.fields[0].name) || 'name'
+    await replayInteractionTool(messageIndex, interaction.tool,
+      { ...baseArgs, [fieldName]: selected[0] },
+      `确认处理「${interaction.title || interaction.tool}」`)
+    return
+  }
+  await replayInteractionTool(messageIndex, interaction.tool,
+    { ...baseArgs, action: 'selectAll', selectedNames: selected },
+    `确认批量处理选中的 ${selected.length} 条记录`)
 }
 
 async function handleFormSubmit(messageIndex) {
@@ -1619,6 +1833,10 @@ async function handleFormSubmit(messageIndex) {
 
   const interaction = msg.interaction
   const formValues = ensureFormData(messageIndex)
+  if (interaction.mode === 'disambiguate') {
+    await submitDisambiguation(messageIndex, interaction, formValues)
+    return
+  }
   for (const field of interaction.fields || []) {
     if (field.required) {
       const v = formValues[field.name]
@@ -1687,6 +1905,10 @@ async function replayInteractionTool(messageIndex, toolName, argsObj, userMessag
   if (!conversationId) {
     ElMessage.error('会话 ID 丢失，请刷新页面重试')
     return
+  }
+  // 中断时效：把卡片签发时间带回后端，过期后后端拒绝执行
+  if (sourceMsg.interaction && sourceMsg.interaction.issuedAt) {
+    argsObj = { ...argsObj, __issuedAt: sourceMsg.interaction.issuedAt }
   }
   // 校验通过后才标记卡片已处理，避免误导用户（原实现先置位再校验，失败时卡片不可再点）
   sourceMsg.interaction.resolved = true
@@ -1768,11 +1990,11 @@ function loadStructuredDemo() {
   }
 
   push({
-    content: '下面依次展示知识库检索、工具调用、用户确认、表单补全、结果条与数据表格的渲染效果。',
+    content: '下面依次展示知识库检索、工具调用、用户确认（卡片内可改参数）、表单补全、多选消歧、结果条与数据表格的渲染效果。',
     ragRetrieve: { status: 'done', result: 'success' },
     toolCalls: [
-      { toolName: 'orderQueryTool', description: '查询订单列表（离线演示）', status: 'done' },
-      { toolName: 'logisticsTool', description: '查询物流轨迹（离线演示）', status: 'done' }
+      { toolName: '查询订单列表', description: '查询订单列表（离线演示）', status: 'done' },
+      { toolName: '查询物流轨迹', description: '查询物流轨迹（离线演示）', status: 'done' }
     ]
   })
 
@@ -1780,12 +2002,17 @@ function loadStructuredDemo() {
     interaction: {
       type: 'confirm',
       title: '确认删除订单？',
-      message: '即将执行删除操作（code=8003 确认卡片），请在真实环境中确认后重放工具。',
+      message: '即将执行删除操作（code=8003 确认卡片），可在下方修改参数后再确认。',
       confirmText: '同意',
       cancelText: '取消',
       tool: 'orderDeleteTool',
       arguments: { orderId: 'SO20261103001', confirmed: true },
+      fields: [
+        { name: 'orderId', label: '订单号', inputType: 'text' },
+        { name: 'remark', label: '删除备注（可选）', inputType: 'text' }
+      ],
       operationType: 'delete',
+      issuedAt: new Date().toISOString(),
       resolved: false,
       cancelled: false
     }
@@ -1805,6 +2032,34 @@ function loadStructuredDemo() {
       tool: 'orderCreateTool',
       arguments: {},
       operationType: 'add',
+      submitText: '提交',
+      resolved: false,
+      cancelled: false
+    }
+  })
+
+  push({
+    interaction: {
+      type: 'form',
+      mode: 'disambiguate',
+      title: '请选择要处理的订单',
+      message: '「SO2026」匹配到 3 个订单，可多选批量处理，或补充筛选条件重新查询（code=8002 多选消歧卡片）。',
+      total: 3,
+      multiSelect: true,
+      allowSelectAll: true,
+      candidates: [
+        { id: 'SO20261103001', label: 'SO20261103001（智能音箱）', summary: '¥299.00' },
+        { id: 'SO20261103002', label: 'SO20261103002（机械键盘）', summary: '¥499.00' },
+        { id: 'SO20261103003', label: 'SO20261103003（显示器支架）', summary: '¥159.00' }
+      ],
+      refineFields: [
+        { name: 'orderId', label: '按订单号筛选' },
+        { name: 'status', label: '按状态筛选，如 已发货' }
+      ],
+      fields: [{ name: 'orderId', label: '订单' }],
+      values: {},
+      arguments: { action: 'delete' },
+      tool: 'orderDeleteTool',
       submitText: '提交',
       resolved: false,
       cancelled: false
@@ -2370,6 +2625,37 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
+/* 发送失败提示 + 重试：与用户气泡右对齐 */
+.ai-msg__failed {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #f87171;
+
+  button {
+    padding: 0 8px;
+    height: 22px;
+    font-size: 12px;
+    color: #60a5fa;
+    background: transparent;
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    border-radius: 11px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: rgba(96, 165, 250, 0.12);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
+
 .ai-msg__text {
   line-height: 1.75;
   color: #dcdcdc;
@@ -2726,6 +3012,59 @@ onBeforeUnmount(() => {
   margin-top: 3px;
   font-size: 11px;
   color: #8a8a8a;
+}
+
+.ai-disambig__hint {
+  font-size: 12px;
+  color: #8a8a8a;
+  margin-bottom: 6px;
+}
+
+.ai-disambig__all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #cfcfcf;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.ai-disambig__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ai-disambig__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid #3a3a3a;
+  font-size: 12px;
+  color: #cfcfcf;
+  cursor: pointer;
+}
+
+.ai-disambig__label {
+  line-height: 1.4;
+}
+
+.ai-disambig__summary {
+  margin-left: auto;
+  font-size: 11px;
+  color: #8a8a8a;
+}
+
+.ai-disambig__refine {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
 }
 
 .ai-interaction__resolved {

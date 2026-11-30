@@ -2,9 +2,12 @@ package com.mall.aichat.advisor;
 
 import com.mall.aichat.domain.SysChatHistory;
 import com.mall.aichat.service.ISysChatHistoryService;
+import com.mall.aichat.service.impl.ChatHistoryRecorder;
 import com.mall.common.core.constant.Constants;
 import com.mall.common.core.utils.DateUtils;
 import com.mall.common.core.utils.uuid.IdUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.api.AdvisorChain;
@@ -16,6 +19,7 @@ import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
 import org.springframework.core.Ordered;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.Assert;
 import reactor.core.publisher.Flux;
@@ -37,6 +41,8 @@ import java.util.UUID;
  * 否则续接对话时模型不知道刚才缺了什么字段/等什么确认）。</p>
  */
 public class ReturnDirectChatMemoryAdvisor implements BaseChatMemoryAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(ReturnDirectChatMemoryAdvisor.class);
 
     /** 必须小于 ToolCallingAdvisor 的 HIGHEST_PRECEDENCE + 300，才能位于其外层拦截 returnDirect 结果 */
     public static final int RETURN_DIRECT_ADVISOR_ORDER = Ordered.HIGHEST_PRECEDENCE + 130;
@@ -101,6 +107,8 @@ public class ReturnDirectChatMemoryAdvisor implements BaseChatMemoryAdvisor {
         }
 
         String conversationId = getConversationId(chatClientResponse.context());
+        Object rawMessageId = chatClientResponse.context().get(HistoryChatMemoryAdvisor.MESSAGE_ID_CONTEXT_KEY);
+        String messageId = rawMessageId == null ? null : rawMessageId.toString();
         List<SysChatHistory> histories = new ArrayList<>();
         for (Generation g : results) {
             if (!ToolExecutionResult.FINISH_REASON.equals(g.getMetadata().getFinishReason())) {
@@ -110,10 +118,12 @@ public class ReturnDirectChatMemoryAdvisor implements BaseChatMemoryAdvisor {
             SysChatHistory history = new SysChatHistory();
             history.setId(IdUtils.fastUUID());
             history.setConversationId(conversationId);
+            history.setMessageId(messageId);
+            history.setStatus(ChatHistoryRecorder.STATUS_SUCCESS);
             history.setContent(g.getOutput().getText());
             history.setTimestamp(new Date());
             history.setType(g.getOutput().getMessageType().getValue());
-            history.setSequenceId(stringRedisTemplate.opsForValue().increment(Constants.SEQ_CHAT_MEMORY_KEY_PREFIX + conversationId));
+            history.setSequenceId(nextSequenceId(conversationId));
             history.setCreateTime(DateUtils.getNowDate());
             histories.add(history);
 
@@ -126,7 +136,35 @@ public class ReturnDirectChatMemoryAdvisor implements BaseChatMemoryAdvisor {
                 .build());
         }
         if (!histories.isEmpty()) {
-            sysChatHistoryService.saveBatch(histories);
+            try {
+                sysChatHistoryService.saveBatch(histories);
+            } catch (DuplicateKeyException duplicate) {
+                // 同轮次重复写入命中唯一键：追加短后缀后重试一次
+                histories.forEach(item -> {
+                    if (item.getMessageId() != null) {
+                        item.setMessageId(item.getMessageId() + "#" + IdUtils.fastUUID().substring(0, 8));
+                    }
+                });
+                try {
+                    sysChatHistoryService.saveBatch(histories);
+                } catch (Exception e) {
+                    log.error("[ChatHistory] returnDirect 结果落库失败 conversationId={}, messageId={}", conversationId, messageId, e);
+                }
+            } catch (Exception e) {
+                log.error("[ChatHistory] returnDirect 结果落库失败 conversationId={}, messageId={}", conversationId, messageId, e);
+            }
+        }
+    }
+
+    /**
+     * 轮次序号：Redis 不可用时降级为时间戳，避免整条消息因序号失败而丢失
+     */
+    private Long nextSequenceId(String conversationId) {
+        try {
+            return stringRedisTemplate.opsForValue().increment(Constants.SEQ_CHAT_MEMORY_KEY_PREFIX + conversationId);
+        } catch (Exception e) {
+            log.warn("[ChatHistory] Redis 序列号获取失败，降级为时间戳 conversationId={}", conversationId, e);
+            return System.currentTimeMillis();
         }
     }
 

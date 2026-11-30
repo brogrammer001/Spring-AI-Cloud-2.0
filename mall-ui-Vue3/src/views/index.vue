@@ -65,6 +65,12 @@
                 <div class="user-bubble" :class="{ 'is-dark': settingsStore.isDark }">
                   <div class="markdown-body" v-html="renderMessage(message)"></div>
                 </div>
+                <!-- 发送失败：保留用户提问并提供重试（后端按轮次ID幂等，不会产生重复历史） -->
+                <div v-if="message.status === 'FAILED'" class="user-send-failed">
+                  <i class="fas fa-circle-exclamation"></i>
+                  <span>{{ message.errorMsg || '发送失败' }}</span>
+                  <button type="button" class="retry-send-btn" :disabled="isLoading" @click="retryMessage(index)">重试</button>
+                </div>
               </template>
               <!-- AI 消息：头像 + 名称行，换行后输出全宽正文，不再使用问答式气泡 -->
               <template v-else>
@@ -152,14 +158,14 @@
                         <span class="flex-shrink-0 mt-0.5">
                           <!-- 工具图标 -->
                           <i class="fas"
-                             :class="tc.toolName.toLowerCase().includes('search') ? 'fa-magnifying-glass'
-                                    : tc.toolName.toLowerCase().includes('menu') ? 'fa-bars'
-                                    : tc.toolName.toLowerCase().includes('sql') || tc.toolName.toLowerCase().includes('query') ? 'fa-database'
+                             :class="tc.toolName.toLowerCase().includes('search') || tc.toolName.includes('查询') || tc.toolName.includes('搜索') ? 'fa-magnifying-glass'
+                                    : tc.toolName.toLowerCase().includes('menu') || tc.toolName.includes('菜单') ? 'fa-bars'
+                                    : tc.toolName.toLowerCase().includes('sql') || tc.toolName.toLowerCase().includes('query') || tc.toolName.includes('数据') ? 'fa-database'
                                     : 'fa-plug'"></i>
                         </span>
                         <div class="flex-1 min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="font-semibold font-mono">{{ tc.toolName }}</span>
+                            <span class="font-semibold">{{ tc.toolName }}</span>
                             <span v-if="tc.status === 'running'"
                                   class="tool-badge tool-badge-running inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs"
                                   :class="{ 'is-dark': settingsStore.isDark }">
@@ -213,6 +219,19 @@
 
                     <!-- 类型 1：确认卡片（type=confirm） -->
                     <template v-if="message.interaction.type === 'confirm'">
+                      <div v-if="message.interaction.fields && message.interaction.fields.length && !message.interaction.resolved"
+                           class="interaction-form space-y-2 pt-1">
+                        <div class="text-xs opacity-70">修改参数后执行（可选）</div>
+                        <div v-for="field in message.interaction.fields" :key="field.name" class="interaction-field">
+                          <label class="interaction-field-label block text-xs mb-1">{{ field.label || field.name }}</label>
+                          <input
+                            class="interaction-input w-full h-9 px-2.5 text-sm rounded-md border transition-colors"
+                            :class="{ 'is-dark': settingsStore.isDark }"
+                            :type="field.inputType === 'number' ? 'number' : 'text'"
+                            :disabled="message.interaction.resolved"
+                            v-model="ensureFormData(index)[field.name]" />
+                        </div>
+                      </div>
                       <div class="interaction-actions flex gap-2 pt-1"
                            :class="{ 'interaction-actions-disabled': message.interaction.resolved }">
                         <button
@@ -236,6 +255,44 @@
                     <template v-else-if="message.interaction.type === 'form'">
                       <div class="interaction-form space-y-2 pt-1"
                            :class="{ 'interaction-form-disabled': message.interaction.resolved }">
+                        <template v-if="message.interaction.mode === 'disambiguate'">
+                          <div class="text-xs opacity-70">{{ message.interaction.message }}</div>
+                          <label
+                            v-if="message.interaction.allowSelectAll && message.interaction.candidates.length > 1 && !message.interaction.resolved"
+                            class="flex items-center gap-2 text-sm cursor-pointer">
+                            <input type="checkbox" :checked="isAllSelected(index)" @change="toggleSelectAll(index)" />
+                            <span>全选（共 {{ message.interaction.total }} 条）</span>
+                          </label>
+                          <div class="flex flex-col gap-1.5">
+                            <label v-for="c in message.interaction.candidates"
+                                   :key="c.id"
+                                   class="flex items-start gap-2 px-2.5 py-1.5 rounded-md border text-sm cursor-pointer transition-colors"
+                                   :class="{ 'is-dark': settingsStore.isDark }">
+                              <input
+                                :type="message.interaction.multiSelect ? 'checkbox' : 'radio'"
+                                class="mt-0.5"
+                                :name="'interaction-disambig-' + index"
+                                :value="c.id"
+                                :disabled="message.interaction.resolved"
+                                :checked="isCandidateSelected(index, c.id)"
+                                @change="toggleCandidate(index, c.id)" />
+                              <span class="leading-5">{{ c.label }}</span>
+                              <span v-if="c.summary" class="text-[11px] opacity-70 ml-1">{{ c.summary }}</span>
+                            </label>
+                          </div>
+                          <div v-if="message.interaction.refineFields.length" class="flex flex-col gap-1">
+                            <span class="text-xs opacity-70">补充筛选条件（只填条件可重新查询）</span>
+                            <input
+                              v-for="f in message.interaction.refineFields"
+                              :key="f.name"
+                              class="interaction-input w-full h-9 px-2.5 text-sm rounded-md border transition-colors"
+                              :class="{ 'is-dark': settingsStore.isDark }"
+                              :placeholder="f.label"
+                              :disabled="message.interaction.resolved"
+                              v-model="ensureFormData(index)[f.name]" />
+                          </div>
+                        </template>
+                        <template v-else>
                         <div v-for="field in message.interaction.fields"
                              :key="field.name"
                              class="interaction-field">
@@ -307,6 +364,7 @@
                             {{ field.message }}
                           </span>
                         </div>
+                        </template>
                         <div class="interaction-actions flex gap-2 pt-2">
                           <button
                             class="interaction-btn interaction-btn-primary flex-1 h-9 rounded-md text-sm font-medium"
@@ -648,6 +706,60 @@ const DEMO_SCENES = [
     }
   },
   {
+    prompt: '删除用户王五（wangwu），先让我确认下参数',
+    content: '字段齐全但未确认，后端返回 `code=8003`，确认卡片除「同意/取消」外还支持在卡片内修改参数（`fields`）后再执行。',
+    toolCalls: [demoTool('userCrud', 'operationType=delete, userName=wangwu')],
+    ragRetrieve: null,
+    response: {
+      code: 8003,
+      msg: '请确认操作',
+      data: {
+        type: 'confirm',
+        tool: 'userCrud',
+        operationType: 'delete',
+        title: '确认删除用户',
+        message: '即将对用户执行「删除」操作，可先修改下方参数，确认无误后点击「同意」。',
+        arguments: {operationType: 'delete', userName: 'wangwu', confirmed: true},
+        fields: [
+          {name: 'userName', label: '用户名', inputType: 'text'},
+          {name: 'nickName', label: '昵称（可选）', inputType: 'text'}
+        ],
+        issuedAt: new Date().toISOString(),
+        confirmText: '同意',
+        cancelText: '取消'
+      }
+    }
+  },
+  {
+    prompt: '把 zhang 开头用户的手机号统一改一下',
+    content: '按条件命中多条记录，后端返回 `code=8002` 且 `mode=disambiguate`，前端渲染支持多选、全选、补充筛选条件的消歧卡片。',
+    toolCalls: [demoTool('userCrud', 'operationType=update, userName=zhang')],
+    ragRetrieve: null,
+    response: {
+      code: 8002,
+      msg: '请补充操作信息',
+      data: {
+        type: 'form',
+        mode: 'disambiguate',
+        title: '请选择要修改的用户',
+        message: '「zhang」匹配到 3 个用户，可多选批量处理，或补充筛选条件重新查询。',
+        total: 3,
+        multiSelect: true,
+        allowSelectAll: true,
+        candidates: [
+          {id: 1, label: 'zhangsan（张三）', summary: '13800000001'},
+          {id: 2, label: 'zhangsi（张四）', summary: '13800000002'},
+          {id: 3, label: 'zhangwu（张五）', summary: '无手机号'}
+        ],
+        refineFields: [{name: 'phonenumber', label: '按手机号筛选，如 138'}],
+        fields: [{name: 'userId', label: '用户'}],
+        values: {operationType: 'update', userName: 'zhang'},
+        arguments: {operationType: 'update', userName: 'zhang', phonenumber: '13900000000'},
+        submitText: '提交'
+      }
+    }
+  },
+  {
     prompt: '打开用户管理',
     content: '`getMenu` 唯一命中，后端返回 `code=8001`，前端渲染导航结果条并可直接进入页面。',
     toolCalls: [demoTool('getMenu', 'menuName=用户管理')],
@@ -675,7 +787,7 @@ const DEMO_SCENES = [
   }
 ];
 
-const DEMO_INTRO = '当前为**离线演示模式**（`src/settings.js` 中 `useBackend: false`），消息不会发送到后端。以下依次展示后端 5 类 `AjaxResult` 响应在消息区域的渲染效果：常规成功（200）、业务失败（500）、表单补齐（8002 的三种子型：操作选择 / 字段补充 / 单选确认）、用户确认（8003）、菜单导航（8001），末尾附数据查询（9999）表格。';
+const DEMO_INTRO = '当前为**离线演示模式**（`src/settings.js` 中 `useBackend: false`），消息不会发送到后端。以下依次展示后端 5 类 `AjaxResult` 响应在消息区域的渲染效果：常规成功（200）、业务失败（500）、表单补齐（8002 的四种子型：操作选择 / 字段补充 / 单选确认 / 多选消歧）、用户确认（8003，支持卡片内改参数）、菜单导航（8001），末尾附数据查询（9999）表格。';
 
 /** 构造演示消息对象（字段与真实消息保持一致，缺省值统一补齐） */
 const createDemoMessage = ({role, content = '', toolCalls = [], ragRetrieve = null}) => ({
@@ -1169,7 +1281,9 @@ const switchConversation = async (id) => {
                   tool: d.tool,
                   arguments: d.arguments || {},
                   values: d.values || {},
+                  fields: Array.isArray(d.fields) ? d.fields : [],
                   operationType: d.operationType || (d.arguments && d.arguments.operationType) || '',
+                  issuedAt: d.issuedAt || null,
                   resolved: true,
                   cancelled: false
                 };
@@ -1208,6 +1322,10 @@ const switchConversation = async (id) => {
             ragRetrieve: ragRetrieve,
             interaction: interaction,
             result: result,
+            messageId: item.messageId || null,
+            turnId: item.messageId || null,
+            status: item.status || 'SUCCESS',
+            errorMsg: item.errorMsg || item.error_msg || null,
             isLoading: false,
             visibleChars: (displayContent || '').length,
             isStreaming: false
@@ -1409,8 +1527,16 @@ const handleConfirmAction = async (messageIndex, approved) => {
 
   const interaction = msg.interaction;
   const toolName = interaction.tool;
-  // arguments 已在后端返回时自动注入 confirmed=true，直接用
-  const args = interaction.arguments || {};
+  // arguments 已在后端返回时自动注入 confirmed=true，直接用；再合并用户在卡片中修改的参数
+  const editedArgs = {};
+  const formData = ensureFormData(messageIndex);
+  for (const field of interaction.fields || []) {
+    const value = formData[field.name];
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      editedArgs[field.name] = value;
+    }
+  }
+  const args = { ...(interaction.arguments || {}), ...editedArgs };
 
   if (!toolName) {
     ElMessage.error('工具名称缺失，无法重放');
@@ -1419,6 +1545,76 @@ const handleConfirmAction = async (messageIndex, approved) => {
 
   await replayInteractionTool(messageIndex, toolName, args,
     `确认执行「${interaction.title || toolName}」`);
+};
+
+const isCandidateSelected = (idx, id) => {
+  const selected = ensureFormData(idx).__selected || [];
+  return selected.some((v) => String(v) === String(id));
+};
+
+const isAllSelected = (idx) => {
+  const msg = messages.value[idx];
+  const candidates = (msg && msg.interaction && msg.interaction.candidates) || [];
+  const selected = ensureFormData(idx).__selected || [];
+  return candidates.length > 0 && selected.length >= candidates.length;
+};
+
+const toggleCandidate = (idx, id) => {
+  const msg = messages.value[idx];
+  if (!msg || !msg.interaction || msg.interaction.resolved) return;
+  const formData = ensureFormData(idx);
+  const selected = formData.__selected || [];
+  if (msg.interaction.multiSelect) {
+    formData.__selected = selected.some((v) => String(v) === String(id))
+      ? selected.filter((v) => String(v) !== String(id))
+      : [...selected, id];
+  } else {
+    formData.__selected = [id];
+  }
+};
+
+const toggleSelectAll = (idx) => {
+  const msg = messages.value[idx];
+  if (!msg || !msg.interaction || msg.interaction.resolved) return;
+  const formData = ensureFormData(idx);
+  const candidates = msg.interaction.candidates || [];
+  formData.__selected = isAllSelected(idx) ? [] : candidates.map((c) => c.id);
+};
+
+/**
+ * 消歧表单提交：补充筛选重新查询 / 单条处理 / 多选转批量删除
+ */
+const submitDisambiguation = async (messageIndex, interaction, formValues) => {
+  const selected = formValues.__selected || [];
+  const refineValues = {};
+  for (const field of interaction.refineFields || []) {
+    const value = formValues[field.name];
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      refineValues[field.name] = String(value).trim();
+    }
+  }
+  const baseArgs = interaction.arguments && typeof interaction.arguments === 'object'
+    ? { ...interaction.arguments } : {};
+
+  if (Object.keys(refineValues).length && selected.length === 0) {
+    await replayInteractionTool(messageIndex, interaction.tool, { ...baseArgs, ...refineValues },
+      `按条件重新查询「${interaction.title || interaction.tool}」`);
+    return;
+  }
+  if (selected.length === 0) {
+    ElMessage.warning('请勾选记录，或补充筛选条件重新查询');
+    return;
+  }
+  if (selected.length === 1) {
+    const fieldName = (interaction.fields && interaction.fields[0] && interaction.fields[0].name) || 'name';
+    await replayInteractionTool(messageIndex, interaction.tool,
+      { ...baseArgs, [fieldName]: selected[0] },
+      `确认处理「${interaction.title || interaction.tool}」`);
+    return;
+  }
+  await replayInteractionTool(messageIndex, interaction.tool,
+    { ...baseArgs, action: 'selectAll', selectedNames: selected },
+    `确认批量处理选中的 ${selected.length} 条记录`);
 };
 
 /**
@@ -1430,6 +1626,11 @@ const handleFormSubmit = async (messageIndex) => {
 
   const interaction = msg.interaction;
   const formValues = ensureFormData(messageIndex);
+
+  if (interaction.mode === 'disambiguate') {
+    await submitDisambiguation(messageIndex, interaction, formValues);
+    return;
+  }
 
   // 必填校验
   for (const field of interaction.fields || []) {
@@ -1483,6 +1684,10 @@ const replayInteractionTool = async (messageIndex, toolName, argsObj, userMessag
   if (!currentConversationId) {
     ElMessage.error('会话 ID 丢失，请刷新页面重试');
     return;
+  }
+  // 中断时效：把卡片签发时间带回后端，过期后后端拒绝执行
+  if (sourceMsg.interaction && sourceMsg.interaction.issuedAt) {
+    argsObj = { ...argsObj, __issuedAt: sourceMsg.interaction.issuedAt };
   }
   // 校验通过后才标记卡片已处理，避免校验失败时卡片被锁死
   sourceMsg.interaction.resolved = true;
@@ -1747,11 +1952,18 @@ const applyStructuredResult = (json, messageIndex, autoOpenRoute = true) => {
       arguments: data.arguments || {},
       operationType: data.operationType || (data.values && data.values.operationType) || '',
       submitText: data.submitText || '提交',
+      mode: data.mode || '',
+      candidates: Array.isArray(data.candidates) ? data.candidates : [],
+      multiSelect: !!data.multiSelect,
+      allowSelectAll: !!data.allowSelectAll,
+      refineFields: Array.isArray(data.refineFields) ? data.refineFields : [],
+      total: data.total || 0,
+      issuedAt: data.issuedAt || null,
       resolved: false,
       cancelled: false
     };
     // 用 values 回填表单，保证"上次已填参数"闭环
-    interactionFormData[messageIndex] = { ...(data.values || {}) };
+    interactionFormData[messageIndex] = { ...(data.values || {}), __selected: [] };
     return { appendMsg: false, extraText: '' };
   }
 
@@ -1766,7 +1978,9 @@ const applyStructuredResult = (json, messageIndex, autoOpenRoute = true) => {
       tool: data.tool || lastToolNameOf(msgRef),
       arguments: data.arguments || {},
       values: data.values || {},
+      fields: Array.isArray(data.fields) ? data.fields : [],
       operationType: data.operationType || (data.arguments && data.arguments.operationType) || '',
+      issuedAt: data.issuedAt || null,
       resolved: false,
       cancelled: false
     };
@@ -1810,11 +2024,20 @@ const applyStructuredResult = (json, messageIndex, autoOpenRoute = true) => {
   return { appendMsg: true, extraText: '' };
 };
 
-const sendMessage = async (overrideText = null) => {
+/** 生成一轮对话ID：前端预生成，SSE message_start 回填后端值，用于失败重试幂等 */
+function createTurnId() {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  } catch (e) { /* 非安全上下文时降级 */ }
+  return `t-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+const sendMessage = async (overrideText = null, retryTurnId = null) => {
   // 支持内部调用传入固定文本（如查询结果"继续查询"），模板绑定的事件对象会被忽略
   const hasOverride = typeof overrideText === 'string';
   const content = (hasOverride ? overrideText : userInput.value).trim();
   if (!content || isLoading.value) return;
+  const turnId = retryTurnId || createTurnId();
 
   // 离线演示模式：不创建会话、不请求后端，本地按 code=200 成功格式渲染一条模拟响应
   if (isMockEnabled()) {
@@ -1866,9 +2089,9 @@ const sendMessage = async (overrideText = null) => {
     }
   }
 
-  const userMessage = { role: 'user', content, isLoading: false, visibleChars: content.length, isStreaming: false };
+  const userMessage = { role: 'user', content, turnId, status: 'PENDING', isLoading: false, visibleChars: content.length, isStreaming: false };
   messages.value.push(userMessage);
-  const assistantMessage = { role: 'assistant', content: '', isLoading: true, visibleChars: 0, isStreaming: true, toolCalls: [], ragRetrieve: null };
+  const assistantMessage = { role: 'assistant', content: '', turnId, isLoading: true, visibleChars: 0, isStreaming: true, toolCalls: [], ragRetrieve: null };
   messages.value.push(assistantMessage);
 
   if (!hasOverride) {
@@ -1881,7 +2104,7 @@ const sendMessage = async (overrideText = null) => {
   controller = new AbortController();
 
   try {
-    const response = await sendChatMessage(content, currentConversationId, controller.signal);
+    const response = await sendChatMessage(content, currentConversationId, controller.signal, turnId);
 
     if (!response.ok) {
       let errorMsg = `请求失败 (状态码: ${response.status})`;
@@ -1895,6 +2118,20 @@ const sendMessage = async (overrideText = null) => {
     }
 
     const messageIndex = messages.value.length - 1;
+
+    // 消息开始事件：回填后端分配的轮次ID（前端预生成，以后端为准），用于失败重试幂等
+    es.addEventListener('message_start', (e) => {
+      const json = e.json;
+      if (!json) return;
+      if (json.messageId) {
+        messages.value[messageIndex].turnId = json.messageId;
+        const userMsg = messages.value[messageIndex - 1];
+        if (userMsg && userMsg.role === 'user') userMsg.turnId = json.messageId;
+      }
+      if (json.conversationId) {
+        messages.value[messageIndex].conversationId = json.conversationId;
+      }
+    });
 
     // 基于 SSE 规范的事件流解析：由 createEventStream 统一处理 event:/data: 行协议，
     // 业务侧按事件类型 addEventListener 分发，不再手工截取识别
@@ -2185,6 +2422,12 @@ const sendMessage = async (overrideText = null) => {
       const lastMessage = messages.value[messages.value.length - 1];
       lastMessage.content = error.message;
       lastMessage.visibleChars = lastMessage.content.length;
+      // 用户消息标为失败态，刷新后仍可见并支持重试
+      const userMsg = messages.value[messages.value.length - 2];
+      if (userMsg && userMsg.role === 'user') {
+        userMsg.status = 'FAILED';
+        userMsg.errorMsg = error.message;
+      }
     }
   } finally {
     const lastMessage = messages.value[messages.value.length - 1];
@@ -2204,6 +2447,13 @@ const sendMessage = async (overrideText = null) => {
     }
     scrollToBottom();
   }
+};
+
+/** 失败消息重试：复用原轮次ID，后端按唯一键幂等，不会产生重复历史 */
+const retryMessage = (index) => {
+  const msg = messages.value[index];
+  if (!msg || msg.role !== 'user' || isLoading.value) return;
+  sendMessage(msg.content, msg.turnId || null);
 };
 
 const parseNestedJson = (buffer) => {
@@ -2577,7 +2827,35 @@ textarea {
   }
 }
 
-/* AI 正文：纯文本无卡片（贴近 DeepSeek：无边框/无背景/无阴影，直铺页面底色；16px / 1.7） */
+/* 发送失败提示 + 重试：与用户气泡右对齐 */
+.user-send-failed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #dc2626;
+
+  .retry-send-btn {
+    padding: 0 8px;
+    height: 22px;
+    font-size: 12px;
+    color: #2563eb;
+    background: transparent;
+    border: 1px solid rgba(37, 99, 235, 0.4);
+    border-radius: 11px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: rgba(37, 99, 235, 0.08);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
 .ai-content {
   flex: 1;
   /* 占满消息栏宽度：让正文里的数据表格等块级内容可以撑满，RAG/工具/结果条等模块各自保持 fit-content 不受影响 */
