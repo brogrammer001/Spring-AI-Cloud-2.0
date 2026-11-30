@@ -5,10 +5,13 @@ import com.mall.aichat.domain.AiAgentToolCallLog;
 import com.mall.aichat.domain.SysChatHistory;
 import com.mall.aichat.service.IAiAgentToolCallLogService;
 import com.mall.aichat.service.ISysChatHistoryService;
+import com.mall.aichat.service.impl.ChatHistoryRecorder;
 import com.mall.common.core.constant.Constants;
 import com.mall.common.core.utils.DateUtils;
 import com.mall.common.core.utils.uuid.IdUtils;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClientMessageAggregator;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
@@ -18,6 +21,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -30,6 +34,8 @@ import java.util.*;
 import java.util.stream.Stream;
 
 public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(HistoryChatMemoryAdvisor.class);
 
     private int order;
 
@@ -46,6 +52,9 @@ public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
 
     /** 用户ID上下文 key：Spring AI 2.1 移除了 SessionMemoryAdvisor.USER_ID_CONTEXT_KEY，改为本地约定 */
     public static final String USER_ID_CONTEXT_KEY = "chat.user.id";
+
+    /** 一轮对话ID上下文 key：与入口 ChatRequest.messageId 对齐，用于消息落库幂等与失败态回放 */
+    public static final String MESSAGE_ID_CONTEXT_KEY = "chat.message.id";
 
     private JsonMapper jsonMapper = JsonMapper.builder().build();
 
@@ -101,12 +110,8 @@ public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
 
     @Override
     public ChatClientRequest before(ChatClientRequest chatClientRequest, AdvisorChain advisorChain) {
-        String conversationId = getConversationId(chatClientRequest.context());
-        String userId = Objects.requireNonNull(chatClientRequest.context().get(USER_ID_CONTEXT_KEY)).toString();
-        Message userMessage = chatClientRequest.prompt().getLastUserOrToolResponseMessage();
-        this.saveHistory(conversationId, Collections.singletonList(userMessage));
-        this.saveToolCallLog(conversationId, userId, Collections.singletonList(userMessage));
-        // 返回处理后的请求，确保注入的内存消息真正生效（而非返回原始请求）
+        // 用户消息已在请求入口（ChatHistoryRecorder）先落库（PENDING），此处不再重复写入，避免双写。
+        // Advisor 之前的环节（RAG / 向量记忆 / 工具检索 / Prompt 拉取）抛异常时，提问也不会丢失。
         return chatClientRequest;
     }
 
@@ -116,6 +121,9 @@ public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
 
         String userId = Objects.requireNonNull(chatClientResponse.context().get(USER_ID_CONTEXT_KEY)).toString();
 
+        Object rawMessageId = chatClientResponse.context().get(MESSAGE_ID_CONTEXT_KEY);
+        String messageId = rawMessageId == null ? null : rawMessageId.toString();
+
         List<Message> assistantMessages = new ArrayList<>();
         if (chatClientResponse.chatResponse() != null) {
             // 本 Advisor 位于工具调用内循环（order 150 > ToolCallingAdvisor 的 HIGHEST_PRECEDENCE+300），
@@ -124,7 +132,7 @@ public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
                 .map(g -> (Message) g.getOutput())
                 .toList();
         }
-        this.saveHistory(conversationId, assistantMessages);
+        this.saveHistory(conversationId, messageId, assistantMessages);
         this.saveToolCallLog(conversationId, userId, assistantMessages);
         return chatClientResponse;
     }
@@ -207,23 +215,66 @@ public class HistoryChatMemoryAdvisor implements BaseChatMemoryAdvisor {
         return null;
     }
 
-    private void saveHistory(String conversationId, List<Message> messageList) {
-        List<SysChatHistory> list = messageList.stream()
-            .filter(message -> StringUtils.hasText(message.getText()))
-            .map(message -> {
+    private void saveHistory(String conversationId, String messageId, List<Message> messageList) {
+        try {
+            List<SysChatHistory> list = new ArrayList<>();
+            Map<String, Integer> typeCounters = new HashMap<>();
+            for (Message message : messageList) {
+                if (!StringUtils.hasText(message.getText())) {
+                    continue;
+                }
+                String type = message.getMessageType().getValue();
                 SysChatHistory history = new SysChatHistory();
                 history.setId(IdUtils.fastUUID());
                 history.setConversationId(conversationId);
+                history.setMessageId(resolveMessageId(conversationId, messageId, type, typeCounters));
                 history.setTimestamp(new Date());
-                history.setType(message.getMessageType().getValue());
-                history.setSequenceId(stringRedisTemplate.opsForValue().increment(Constants.SEQ_CHAT_MEMORY_KEY_PREFIX + conversationId));
+                history.setType(type);
+                history.setStatus(ChatHistoryRecorder.STATUS_SUCCESS);
+                history.setSequenceId(nextSequenceId(conversationId));
                 history.setCreateTime(DateUtils.getNowDate());
                 history.setContent(message.getText());
-                return history;
-            }).toList();
+                list.add(history);
+            }
 
-        if (list.isEmpty()) return;
-        sysChatHistoryService.saveBatch(list);
+            if (list.isEmpty()) return;
+            try {
+                sysChatHistoryService.saveBatch(list);
+            } catch (DuplicateKeyException duplicate) {
+                // 并发/重复写入命中唯一键：追加短后缀重试一次，避免整批消息丢失
+                list.forEach(item -> item.setMessageId(item.getMessageId() + "#" + IdUtils.fastUUID().substring(0, 8)));
+                sysChatHistoryService.saveBatch(list);
+            }
+        } catch (Exception e) {
+            // 落库失败不能影响对话主链路，只记录定位信息
+            log.error("[ChatHistory] 助手消息落库失败 conversationId={}, messageId={}", conversationId, messageId, e);
+        }
+    }
+
+    /**
+     * 同一轮次可能包含多条同类型消息（工具多轮迭代），仅首条复用轮次ID，其余追加后缀避免唯一键冲突
+     */
+    private String resolveMessageId(String conversationId, String messageId, String type, Map<String, Integer> typeCounters) {
+        if (!StringUtils.hasText(messageId)) {
+            return null;
+        }
+        int index = typeCounters.merge(type, 1, Integer::sum);
+        if (index == 1 && !sysChatHistoryService.existsByMessage(conversationId, messageId, type)) {
+            return messageId;
+        }
+        return messageId + "#" + index + "-" + IdUtils.fastUUID().substring(0, 8);
+    }
+
+    /**
+     * 轮次序号：Redis 不可用时降级为时间戳，避免整条消息因序号失败而丢失
+     */
+    private Long nextSequenceId(String conversationId) {
+        try {
+            return stringRedisTemplate.opsForValue().increment(Constants.SEQ_CHAT_MEMORY_KEY_PREFIX + conversationId);
+        } catch (Exception e) {
+            log.warn("[ChatHistory] Redis 序列号获取失败，降级为时间戳 conversationId={}", conversationId, e);
+            return System.currentTimeMillis();
+        }
     }
 
     public static HistoryChatMemoryAdvisor.Builder builder(ISysChatHistoryService sysChatHistoryService, StringRedisTemplate stringRedisTemplate,

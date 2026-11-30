@@ -6,6 +6,7 @@ import com.mall.aichat.domain.ChatRequest;
 import com.mall.aichat.domain.ChatStreamEvent;
 import com.mall.aichat.domain.ToolInvokeRequest;
 import com.mall.aichat.service.impl.ChatAgentService;
+import com.mall.aichat.service.impl.ChatHistoryRecorder;
 import com.mall.aichat.service.impl.DirectToolInvokeService;
 import com.mall.common.core.utils.StringUtils;
 import com.mall.common.core.web.domain.AjaxResult;
@@ -39,6 +40,7 @@ public class ChatAgent {
     private final ChatAgentService chatAgentService;
     private final AgentEventSinkManager agentEventSinkManager;
     private final DirectToolInvokeService directToolInvokeService;
+    private final ChatHistoryRecorder chatHistoryRecorder;
 
     /** 流式超时时间（秒），防止大模型卡死导致连接挂死 */
     @Value("${ai.chat.stream-timeout-seconds:600}")
@@ -46,10 +48,12 @@ public class ChatAgent {
 
     public ChatAgent(ChatAgentService chatAgentService,
                      AgentEventSinkManager agentEventSinkManager,
-                     DirectToolInvokeService directToolInvokeService) {
+                     DirectToolInvokeService directToolInvokeService,
+                     ChatHistoryRecorder chatHistoryRecorder) {
         this.chatAgentService = chatAgentService;
         this.agentEventSinkManager = agentEventSinkManager;
         this.directToolInvokeService = directToolInvokeService;
+        this.chatHistoryRecorder = chatHistoryRecorder;
     }
 
     /**
@@ -64,7 +68,8 @@ public class ChatAgent {
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ChatStreamEvent> chatStream(@RequestParam String question,
-                                            @RequestParam(required = false) String conversationId) {
+                                            @RequestParam(required = false) String conversationId,
+                                            @RequestParam(required = false) String messageId) {
         if (StringUtils.isBlank(question)) {
             return Flux.just(buildErrorEvent(ChatConstants.ERROR_INVALID_PARAM, "问题内容不能为空"));
         }
@@ -76,6 +81,7 @@ public class ChatAgent {
             .question(question)
             .conversationId(convId)
             .userId(String.valueOf(SecurityUtils.getLoginUser().getUserid()))
+            .messageId(messageId)
             .build();
 
         // 单播通道：订阅前推送的事件（如 RAG start 状态）会进入缓冲区，不会丢失；
@@ -105,6 +111,8 @@ public class ChatAgent {
             .doFinally(signal -> {
                 if (signal == SignalType.CANCEL) {
                     log.warn("Client disconnected prematurely, conversation: {}", convId);
+                    // 客户端断连：用户消息仍留在历史里，标记为失败态
+                    chatHistoryRecorder.markUserFailed(convId, request.getMessageId(), "客户端断开连接");
                 } else {
                     log.info("Stream finished with signal: {} for conversation: {}", signal, convId);
                 }
@@ -115,8 +123,10 @@ public class ChatAgent {
             .onErrorResume(e -> {
                 log.error("Chat stream failed, conversation: {}", convId, e);   // ★ 记录堆栈
                 if (e instanceof TimeoutException) {
+                    chatHistoryRecorder.markUserFailed(convId, request.getMessageId(), "回答超时");
                     return Flux.just(buildErrorEvent(ChatConstants.ERROR_INTERNAL, "回答超时，请稍后重试"));
                 }
+                chatHistoryRecorder.markUserFailed(convId, request.getMessageId(), e);
                 return Flux.just(buildErrorEvent(ChatConstants.ERROR_INTERNAL, "服务开小差了"));
             });
     }

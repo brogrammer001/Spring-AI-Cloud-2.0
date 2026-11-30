@@ -2,6 +2,7 @@ package com.mall.aichat.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.mall.aichat.domain.SysChatHistory;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -67,4 +68,20 @@ public interface SysChatHistoryMapper extends BaseMapper<SysChatHistory>
 
 
     List<SysChatHistory> selectSysChatHistoryListAll(SysChatHistory sysChatHistory);
+
+    /**
+     * 按“会话 + 轮次ID + 消息类型”统计，用于落库幂等判断
+     */
+    int countByMessage(@Param("conversationId") String conversationId,
+                       @Param("messageId") String messageId,
+                       @Param("type") String type);
+
+    /**
+     * 按“会话 + 轮次ID + 消息类型”更新状态（仅 PENDING 会生效，天然幂等）
+     */
+    int updateStatusByMessage(@Param("conversationId") String conversationId,
+                              @Param("messageId") String messageId,
+                              @Param("type") String type,
+                              @Param("status") String status,
+                              @Param("errorMsg") String errorMsg);
 }

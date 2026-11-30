@@ -66,4 +66,16 @@ public interface ISysChatHistoryService extends IService<SysChatHistory>
     public int deleteSysChatHistoryById(String id);
 
     List<SysChatHistory> selectSysChatHistoryListAll(SysChatHistory sysChatHistory);
+
+    /**
+     * 按“会话 + 轮次ID + 消息类型”判断是否已落库（幂等）
+     */
+    boolean existsByMessage(String conversationId, String messageId, String type);
+
+    /**
+     * 按“会话 + 轮次ID + 消息类型”更新状态；仅当前状态为 PENDING 时生效
+     *
+     * @return 受影响行数，0 表示已是终态（重复调用不会覆盖）
+     */
+    int updateStatusByMessage(String conversationId, String messageId, String type, String status, String errorMsg);
 }

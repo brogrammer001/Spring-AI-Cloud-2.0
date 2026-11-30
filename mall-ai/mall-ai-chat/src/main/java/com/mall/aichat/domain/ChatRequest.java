@@ -45,7 +45,9 @@ public class ChatRequest {
         this.tenantId = builder.tenantId;
         this.deptId = builder.deptId;
         this.traceId = builder.traceId != null ? builder.traceId : UUID.randomUUID().toString();
-        this.messageId = UUID.randomUUID().toString();
+        // 允许前端复用同一轮次ID（重试幂等），未提供时后端生成
+        this.messageId = (builder.messageId != null && !builder.messageId.isBlank())
+            ? builder.messageId : UUID.randomUUID().toString();
     }
 
     public String getQuestion() {
@@ -91,6 +93,7 @@ public class ChatRequest {
         private String tenantId;
         private Long deptId;
         private String traceId;
+        private String messageId;
 
         public Builder question(String question) {
             this.question = question;
@@ -119,6 +122,11 @@ public class ChatRequest {
 
         public Builder traceId(String traceId) {
             this.traceId = traceId;
+            return this;
+        }
+
+        public Builder messageId(String messageId) {
+            this.messageId = messageId;
             return this;
         }
 

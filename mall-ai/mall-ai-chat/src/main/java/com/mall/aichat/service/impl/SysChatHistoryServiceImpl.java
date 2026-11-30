@@ -151,6 +151,24 @@ public class SysChatHistoryServiceImpl extends ServiceImpl<SysChatHistoryMapper,
         return sysChatHistoryMapper.updateSysChatHistory(sysChatHistory);
     }
 
+    @Override
+    public boolean existsByMessage(String conversationId, String messageId, String type)
+    {
+        if (conversationId == null || messageId == null || type == null) {
+            return false;
+        }
+        return sysChatHistoryMapper.countByMessage(conversationId, messageId, type) > 0;
+    }
+
+    @Override
+    public int updateStatusByMessage(String conversationId, String messageId, String type, String status, String errorMsg)
+    {
+        if (conversationId == null || messageId == null || type == null || status == null) {
+            return 0;
+        }
+        return sysChatHistoryMapper.updateStatusByMessage(conversationId, messageId, type, status, errorMsg);
+    }
+
     /**
      * 批量删除【请填写功能名称】
      * 

@@ -36,33 +36,44 @@ public class ChatAgentService {
     private final ChatClient qwenChatClient;
     private final AgentEventSinkManager agentEventSinkManager;
     private final NacosPromptRegistry promptRegistry;
+    private final ChatHistoryRecorder chatHistoryRecorder;
 
     public ChatAgentService(@Qualifier("qwenChatClient") ChatClient qwenChatClient,
                             AgentEventSinkManager agentEventSinkManager,
-                            NacosPromptRegistry promptRegistry) {
+                            NacosPromptRegistry promptRegistry,
+                            ChatHistoryRecorder chatHistoryRecorder) {
         this.qwenChatClient = qwenChatClient;
         this.agentEventSinkManager = agentEventSinkManager;
         this.promptRegistry = promptRegistry;
+        this.chatHistoryRecorder = chatHistoryRecorder;
     }
 
     /**
      * 异步执行聊天流水线：LLM 流式阶段，所有事件推送到 sink
      * <p>RAG 检索由 {@code RagContextQueryAdvisor} 在请求链路内完成，并推送 rag_retrieve 状态事件</p>
+     * <p>用户消息在订阅 LLM 之前先落库（PENDING），避免 Advisor 链路异常导致提问丢失</p>
      *
      * @return 流水线订阅句柄，客户端断连时用于取消后台任务
      */
     public Disposable process(Sinks.Many<ChatStreamEvent> sink, ChatRequest request) {
         String conversationId = request.getConversationId();
+        String messageId = request.getMessageId();
         //开始
-        sink.tryEmitNext(ChatStreamEvent.start(conversationId, request.getMessageId(), 0));
+        sink.tryEmitNext(ChatStreamEvent.start(conversationId, messageId, 0));
+        // ★ 先落用户消息：此后即使 Advisor 前/内部抛错、客户端断开，历史里仍有提问
+        chatHistoryRecorder.recordUserMessage(conversationId, request.getUserId(), messageId, request.getQuestion());
         return llmPhase(request)
             .subscribe(
                 sink::tryEmitNext,
                 err -> {
                     log.error("Chat pipeline failed, conversation: {}", conversationId, err);
+                    chatHistoryRecorder.markUserFailed(conversationId, messageId, err);
                     agentEventSinkManager.completeWithError(conversationId, err);
                 },
-                () -> agentEventSinkManager.complete(conversationId)
+                () -> {
+                    chatHistoryRecorder.markUserSuccess(conversationId, messageId);
+                    agentEventSinkManager.complete(conversationId);
+                }
             );
     }
 
@@ -80,6 +91,7 @@ public class ChatAgentService {
             .advisors(a ->
                 a.param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, conversationId)
                     .param(HistoryChatMemoryAdvisor.USER_ID_CONTEXT_KEY, request.getUserId())
+                    .param(HistoryChatMemoryAdvisor.MESSAGE_ID_CONTEXT_KEY, request.getMessageId())
             )
             .stream()
             .chatResponse()

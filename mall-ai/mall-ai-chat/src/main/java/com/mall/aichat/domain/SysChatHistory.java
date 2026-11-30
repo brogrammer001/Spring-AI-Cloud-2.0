@@ -56,6 +56,24 @@ public class SysChatHistory extends BaseEntity {
     @Excel(name = "排序")
     private Long sequenceId;
 
+    /**
+     * 一轮对话ID：USER / ASSISTANT 两行共用，用于幂等去重与失败态回放
+     */
+    @Excel(name = "对话轮次ID")
+    private String messageId;
+
+    /**
+     * 消息状态：PENDING（已提交未完成）/ SUCCESS / FAILED
+     */
+    @Excel(name = "消息状态")
+    private String status;
+
+    /**
+     * 失败原因摘要（status=FAILED 时有值）
+     */
+    @Excel(name = "失败原因")
+    private String errorMsg;
+
     @TableField(exist = false)
     private String userName;
 
@@ -129,13 +147,40 @@ public class SysChatHistory extends BaseEntity {
         return sequenceId;
     }
 
+    public String getMessageId() {
+        return messageId;
+    }
+
+    public void setMessageId(String messageId) {
+        this.messageId = messageId;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getErrorMsg() {
+        return errorMsg;
+    }
+
+    public void setErrorMsg(String errorMsg) {
+        this.errorMsg = errorMsg;
+    }
+
     @Override
     public String toString() {
         return new ToStringBuilder(this, ToStringStyle.MULTI_LINE_STYLE)
             .append("id", getId())
             .append("conversationId", getConversationId())
+            .append("messageId", getMessageId())
             .append("content", getContent())
             .append("type", getType())
+            .append("status", getStatus())
+            .append("errorMsg", getErrorMsg())
             .append("timestamp", getTimestamp())
             .append("sequenceId", getSequenceId())
             .append("createBy", getCreateBy())

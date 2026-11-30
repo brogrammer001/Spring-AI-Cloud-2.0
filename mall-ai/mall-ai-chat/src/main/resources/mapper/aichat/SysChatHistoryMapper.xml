@@ -7,8 +7,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <resultMap type="SysChatHistory" id="SysChatHistoryResult">
         <result property="id"    column="id"    />
         <result property="conversationId"    column="conversation_id"    />
+        <result property="messageId"    column="message_id"    />
         <result property="content"    column="content"    />
         <result property="type"    column="type"    />
+        <result property="status"    column="status"    />
+        <result property="errorMsg"    column="error_msg"    />
         <result property="timestamp"    column="timestamp"    />
         <result property="sequenceId"    column="sequence_id"    />
         <result property="userName"    column="user_name"    />
@@ -19,15 +22,18 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectSysChatHistoryVo">
-        select id, conversation_id, content, type, timestamp, sequence_id, create_by, create_time, update_by, update_time from sys_chat_history t1
+        select id, conversation_id, message_id, content, type, status, error_msg, timestamp, sequence_id, create_by, create_time, update_by, update_time from sys_chat_history t1
     </sql>
 
     <select id="selectSysChatHistoryList" parameterType="SysChatHistory" resultMap="SysChatHistoryResult">
         SELECT
         t1.id,
         t1.conversation_id,
+        t1.message_id,
         t1.content,
         t1.type,
+        t1.status,
+        t1.error_msg,
         t1.timestamp,
         t1.sequence_id,
         t1.create_by,
@@ -44,6 +50,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="content != null  and content != ''"> and t1.content = #{content}</if>
             <if test="userName != null  and userName != ''"> and u.user_name = #{userName}</if>
             <if test="type != null  and type != ''"> and t1.type = #{type}</if>
+            <if test="status != null  and status != ''"> and t1.status = #{status}</if>
             <if test="timestamp != null "> and STR_TO_DATE(t1.timestamp, '%Y-%m-%d') = STR_TO_DATE(#{timestamp}, '%Y-%m-%d')</if>
             <if test="sequenceId != null "> and t1.sequence_id = #{sequenceId}</if>
         </where>
@@ -54,8 +61,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         SELECT
         t1.id,
         t1.conversation_id,
+        t1.message_id,
         t1.content,
         t1.type,
+        t1.status,
+        t1.error_msg,
         t1.timestamp,
         t1.sequence_id,
         t1.create_by,
@@ -94,8 +104,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <trim prefix="(" suffix=")" suffixOverrides=",">
             <if test="id != null">id,</if>
             <if test="conversationId != null and conversationId != ''">conversation_id,</if>
+            <if test="messageId != null and messageId != ''">message_id,</if>
             <if test="content != null and content != ''">content,</if>
             <if test="type != null and type != ''">type,</if>
+            <if test="status != null and status != ''">status,</if>
+            <if test="errorMsg != null and errorMsg != ''">error_msg,</if>
             <if test="timestamp != null">timestamp,</if>
             <if test="sequenceId != null">sequence_id,</if>
             <if test="createBy != null">create_by,</if>
@@ -106,8 +119,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <trim prefix="values (" suffix=")" suffixOverrides=",">
             <if test="id != null">#{id},</if>
             <if test="conversationId != null and conversationId != ''">#{conversationId},</if>
+            <if test="messageId != null and messageId != ''">#{messageId},</if>
             <if test="content != null and content != ''">#{content},</if>
             <if test="type != null and type != ''">#{type},</if>
+            <if test="status != null and status != ''">#{status},</if>
+            <if test="errorMsg != null and errorMsg != ''">#{errorMsg},</if>
             <if test="timestamp != null">#{timestamp},</if>
             <if test="sequenceId != null">#{sequenceId},</if>
             <if test="createBy != null">#{createBy},</if>
@@ -120,14 +136,35 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <update id="updateSysChatHistory" parameterType="SysChatHistory">
         update sys_chat_history
         <trim prefix="SET" suffixOverrides=",">
+            <if test="messageId != null and messageId != ''">message_id = #{messageId},</if>
             <if test="content != null and content != ''">content = #{content},</if>
             <if test="type != null and type != ''">type = #{type},</if>
+            <if test="status != null and status != ''">status = #{status},</if>
+            <if test="errorMsg != null and errorMsg != ''">error_msg = #{errorMsg},</if>
             <if test="timestamp != null">timestamp = #{timestamp},</if>
             <if test="sequenceId != null">sequence_id = #{sequenceId},</if>
             <if test="updateBy != null">update_by = #{updateBy},</if>
             <if test="updateTime != null">update_time = #{updateTime},</if>
         </trim>
         where id = #{id}
+    </update>
+
+    <select id="countByMessage" resultType="int">
+        select count(1) from sys_chat_history
+        where conversation_id = #{conversationId}
+          and message_id = #{messageId}
+          and type = #{type}
+    </select>
+
+    <update id="updateStatusByMessage">
+        update sys_chat_history
+        set status = #{status},
+            error_msg = #{errorMsg},
+            update_time = now()
+        where conversation_id = #{conversationId}
+          and message_id = #{messageId}
+          and type = #{type}
+          and status = 'PENDING'
     </update>
 
     <delete id="deleteSysChatHistoryByConversationId" parameterType="String">
