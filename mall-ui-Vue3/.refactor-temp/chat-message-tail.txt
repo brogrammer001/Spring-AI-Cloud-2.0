@@ -1,0 +1,45 @@
+</template>
+
+<script setup>
+/**
+ * 单条聊天消息（页面端）
+ * 只负责渲染消息壳与各展示块，状态与动作全部通过 props / emits 与父级交互。
+ */
+import RagBlock from './RagBlock.vue'
+import ToolCallBlock from './ToolCallBlock.vue'
+import InteractionCard from './InteractionCard.vue'
+import ResultBanner from './ResultBanner.vue'
+import DataPager from './DataPager.vue'
+
+const props = defineProps({
+  message: { type: Object, required: true },
+  /** 消息索引：交互卡片内部用于生成控件 name */
+  index: { type: Number, default: 0 },
+  isDark: { type: Boolean, default: false },
+  isLoading: { type: Boolean, default: false },
+  userName: { type: String, default: '' },
+  userAvatar: { type: String, default: '' },
+  /** 父级绑定的 Markdown 渲染函数（含 variant 差异） */
+  renderMessage: { type: Function, required: true },
+  /** 交互卡片表单数据（父级 ensureFormData(index) 返回的响应式对象） */
+  formData: { type: Object, default: () => ({}) },
+  allSelected: { type: Boolean, default: false },
+  page: { type: Number, default: 1 },
+  range: { type: String, default: '' },
+  canPrev: { type: Boolean, default: false },
+  canMore: { type: Boolean, default: false }
+})
+
+const emit = defineEmits([
+  'retry', 'toggle-tool', 'confirm', 'submit', 'cancel',
+  'toggle-candidate', 'toggle-all', 'open-route',
+  'pager-prev', 'pager-next', 'pager-more'
+])
+
+/** 8001 导航弹窗：委托父级打开（各入口实现不同） */
+function openRouteDialog(url) {
+  emit('open-route', url)
+}
+</script>
+
+<style lang="scss" scoped src="@/features/ai-chat/styles/page/message.scss"></style>

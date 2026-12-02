@@ -1,0 +1,23 @@
+/* 面板出入场动画 */
+.ai-panel-enter-active,
+.ai-panel-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.ai-panel-enter-from,
+.ai-panel-leave-to {
+  opacity: 0;
+  transform: translateY(12px) scale(0.97);
+}
+
+.ai-drawer-enter-active,
+.ai-drawer-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.ai-drawer-enter-from,
+.ai-drawer-leave-to {
+  opacity: 0;
+  transform: translateX(-10px);
+}
+

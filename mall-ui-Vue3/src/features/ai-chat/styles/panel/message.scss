@@ -1,0 +1,128 @@
+/* 消息 */
+.ai-msg {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+
+  &.is-user {
+    justify-content: flex-end;
+  }
+}
+
+.ai-msg__avatar {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #262b31;
+  border: 1px solid #353b43;
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.ai-msg__main {
+  max-width: 88%;
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-msg__user {
+  margin-left: auto;
+  width: fit-content;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border-bottom-right-radius: 3px;
+  background: #2c2c2c;
+  color: #ededed;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 发送失败提示 + 重试：与用户气泡右对齐 */
+.ai-msg__failed {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #f87171;
+
+  button {
+    padding: 0 8px;
+    height: 22px;
+    font-size: 12px;
+    color: #60a5fa;
+    background: transparent;
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    border-radius: 11px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: rgba(96, 165, 250, 0.12);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
+
+.ai-msg__text {
+  line-height: 1.75;
+  color: #dcdcdc;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.ai-msg__typing {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+
+  span {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #3ddc84;
+    opacity: 0.4;
+    animation: ai-blink 1.2s infinite ease-in-out;
+
+    &:nth-child(2) { animation-delay: 0.2s; }
+    &:nth-child(3) { animation-delay: 0.4s; }
+  }
+
+  em {
+    margin-left: 6px;
+    font-style: normal;
+    font-size: 12px;
+    color: #7d7d7d;
+  }
+}
+
+@keyframes ai-blink {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+
+.ai-msg__error {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.12);
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  color: #f87171;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+

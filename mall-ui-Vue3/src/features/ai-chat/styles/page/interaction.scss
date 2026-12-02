@@ -1,0 +1,283 @@
+/* ===== 交互卡片（马卡龙蓝：#3b82f6 / 浅底 #eef4ff）===== */
+.interaction-card {
+  background: #eef4ff;
+  border: 1px solid rgba(59, 130, 246, 0.30);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: #2563eb;
+  transition: background 0.2s ease, border-color 0.2s ease, opacity 0.25s ease;
+
+  &.is-dark {
+    background: rgba(59, 130, 246, 0.10);
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #60a5fa;
+  }
+
+  &.interaction-card-resolved {
+    opacity: 0.72;
+    pointer-events: none;
+  }
+
+  &.interaction-card-cancelled {
+    background: #f3f4f6;
+    border-color: rgba(148, 163, 184, 0.35);
+    color: #374151;
+
+    &.is-dark {
+      background: rgba(148, 163, 184, 0.10);
+      border-color: rgba(148, 163, 184, 0.28);
+      color: #9ca3af;
+    }
+  }
+}
+
+.interaction-header {
+  color: #3b82f6;
+
+  .is-dark & { color: #60a5fa; }
+  .interaction-card-cancelled & { color: #374151; .is-dark & { color: #9ca3af; } }
+}
+
+.interaction-tool-tag {
+  background: rgba(59, 130, 246, 0.15);
+  color: #2563eb;
+  padding: 2px 6px;
+
+  .interaction-card-cancelled & { background: rgba(148, 163, 184, 0.18); color: #4b5563; }
+  .is-dark & { background: rgba(96, 165, 250, 0.20); color: #93c5fd; }
+  .is-dark .interaction-card-cancelled & { background: rgba(148, 163, 184, 0.18); color: #9ca3af; }
+}
+
+.interaction-message {
+  color: #4b5563;
+
+  .is-dark & { color: #cbd5e1; }
+  .interaction-card-cancelled & { color: #374151; .is-dark & { color: #9ca3af; } }
+}
+
+.interaction-actions {
+  opacity: 1;
+  transition: opacity 0.25s ease;
+
+  &.interaction-actions-disabled {
+    opacity: 0.72;
+    pointer-events: none;
+  }
+}
+
+.interaction-btn {
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+  &:not(:disabled):hover { transform: translateY(-1px); }
+
+  &.interaction-btn-primary {
+    background: #3b82f6;
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(59, 130, 246, 0.25);
+
+    &:not(:disabled):hover { background: #2563eb; }
+  }
+
+  &.interaction-btn-ghost {
+    background: rgba(255, 255, 255, 0.7);
+    color: #4b5563;
+    border: 1px solid rgba(156, 163, 175, 0.4);
+
+    &:not(:disabled):hover {
+      background: rgba(255, 255, 255, 0.95);
+      border-color: rgba(107, 114, 128, 0.6);
+    }
+
+    .is-dark & {
+      background: rgba(55, 65, 81, 0.6);
+      color: #cbd5e1;
+      border-color: rgba(107, 114, 128, 0.4);
+
+      &:not(:disabled):hover {
+        background: rgba(55, 65, 81, 0.85);
+        border-color: rgba(148, 163, 184, 0.5);
+      }
+    }
+  }
+}
+
+.interaction-field-label { color: #374151; .is-dark & { color: #cbd5e1; } }
+.interaction-field-required { color: #2563eb; margin-left: 2px; }
+.interaction-field-message { color: #64748b; .is-dark & { color: #94a3b8; } }
+
+
+
+.interaction-input {
+  border: 1px solid rgba(156, 163, 175, 0.4);
+  background: rgba(255, 255, 255, 0.9);
+  color: #1f2937;
+  outline: none;
+
+  &::placeholder { color: #9ca3af; }
+  &:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15); }
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  .is-dark & {
+    background: rgba(30, 41, 59, 0.85);
+    border-color: rgba(100, 116, 139, 0.5);
+    color: #e2e8f0;
+
+    &::placeholder { color: #64748b; }
+    &:focus { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.25); }
+  }
+}
+
+.interaction-textarea { font-family: inherit; }
+
+/* 消歧候选 / 单选：卡片式选择（主流表单风格），整卡可点、选中高亮描边 + 右上角勾 */
+.interaction-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  white-space: normal;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: #bfdbfe;
+  }
+
+  /* 隐藏原生指示器，选中态由整卡表达 */
+  :deep(.el-checkbox__input),
+  :deep(.el-radio__input) {
+    display: none;
+  }
+
+  :deep(.el-checkbox__label),
+  :deep(.el-radio__label) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    padding: 0;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.5;
+    color: #1f2937;
+  }
+
+  &.is-checked {
+    border-color: rgba(59, 130, 246, 0.4);
+    background: rgba(59, 130, 246, 0.05);
+
+    &::after {
+      content: '\2713';
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      width: 16px;
+      height: 16px;
+      line-height: 16px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      background: #3b82f6;
+      border-radius: 50%;
+    }
+  }
+
+  &.is-disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.interaction-choice__summary {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0.7;
+}
+
+.interaction-radio-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.interaction-selectall {
+  margin-bottom: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+
+  :deep(.el-checkbox__label) {
+    color: #1f2937;
+  }
+}
+
+/* 暗色：描边 / 选中态跟随卡片主题 */
+.interaction-choice.is-dark {
+  border-color: #3a3850;
+  background: rgba(255, 255, 255, 0.02);
+
+  &:hover {
+    border-color: #4b5563;
+  }
+
+  :deep(.el-checkbox__label),
+  :deep(.el-radio__label) {
+    color: #e8e6f0;
+  }
+
+  &.is-checked {
+    border-color: rgba(96, 165, 250, 0.45);
+    background: rgba(96, 165, 250, 0.10);
+
+    &::after {
+      background: #60a5fa;
+    }
+  }
+}
+
+.interaction-selectall.is-dark {
+  :deep(.el-checkbox__label) {
+    color: #e8e6f0;
+  }
+}
+
+.interaction-form-disabled { pointer-events: none; opacity: 0.72; }
+
+/* 下拉单选：复用 .interaction-input 的边框/背景/聚焦样式，仅开启原生箭头 */
+.interaction-select {
+  appearance: auto;
+  cursor: pointer;
+
+  &:disabled { cursor: not-allowed; }
+}
+
+/* 操作类型标签（新增 / 修改 / 删除 / 状态修改 / 立即执行） */
+.interaction-op-tag {
+  background: rgba(59, 130, 246, 0.15);
+  color: #2563eb;
+  font-weight: 500;
+
+  .is-dark & { background: rgba(96, 165, 250, 0.20); color: #93c5fd; }
+  .interaction-card-cancelled & { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
+}
+
+
+
+.interaction-resolved-hint {
+  border-top: 1px dashed rgba(59, 130, 246, 0.30);
+  color: #2563eb;
+  opacity: 0.75;
+
+  &.is-cancelled { border-top-color: rgba(37, 99, 235, 0.30); color: #374151; .is-dark & { color: #9ca3af; } }
+  .is-dark & { border-top-color: rgba(96, 165, 250, 0.30); color: #93c5fd; }
+}

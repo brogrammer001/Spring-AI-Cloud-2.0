@@ -1,0 +1,254 @@
+/* 过程区块：知识库 / 工具调用 */
+.ai-block {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #2f2f2f;
+  background: #1f1f1f;
+}
+
+.ai-block__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #a8a8a8;
+
+  :deep(.el-icon) {
+    color: #7fb18f;
+  }
+}
+
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #333;
+  background: #262626;
+  font-size: 11px;
+  color: #a8a8a8;
+
+  &.is-success {
+    border-color: #2f5a44;
+    background: #18251f;
+    color: #5be39a;
+  }
+
+  &.is-running {
+    border-color: #5a4a2f;
+    background: #272218;
+    color: #f0b95e;
+  }
+
+  &.is-empty {
+    border-color: #4a3f33;
+    background: #251f19;
+    color: #d8a865;
+  }
+
+  .is-spin {
+    animation: ai-spin 1s linear infinite;
+  }
+}
+
+@keyframes ai-spin {
+  from { transform: rotate(0); }
+  to { transform: rotate(360deg); }
+}
+
+/* 引用来源：检索命中的知识库 / 文档 / 分块摘要（低对比柔和风格） */
+.ai-rag-refs {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-rag-refs__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 12px;
+  color: #a9a6b9;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.18s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  :deep(.el-icon) {
+    color: #7fb18f;
+  }
+}
+
+.ai-rag-refs__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 600;
+  color: #a8a5bd;
+}
+
+.ai-rag-refs__chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+
+  &.is-expanded {
+    transform: rotate(180deg);
+  }
+}
+
+.ai-rag-refs__list {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-rag-ref {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #ababab;
+}
+
+.ai-rag-ref__index {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+  color: #9d9aae;
+}
+
+.ai-rag-ref__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-rag-ref__name {
+  color: #d5d2e0;
+  font-weight: 500;
+}
+
+.ai-rag-ref__snippet {
+  margin-top: 1px;
+  color: #8b889e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-tool-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #242424;
+  font-size: 12px;
+  color: #b6b6b6;
+  cursor: pointer;
+  user-select: none;
+
+  &:hover { background: #2a2a2a; }
+}
+
+.ai-tool-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #333;
+  color: #e5e5e5;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ai-tool-chevron {
+  margin-left: auto;
+  transition: transform 0.18s ease;
+
+  &.is-expanded { transform: rotate(180deg); }
+}
+
+.ai-tool-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-tool-item {
+  display: flex;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid #2e2e2e;
+  background: #222;
+}
+
+.ai-tool-item__icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #8a8a8a;
+}
+
+.ai-tool-item__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-tool-item__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-tool-name {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 12px;
+  color: #e2e2e2;
+}
+
+.ai-tool-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #8c8c8c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

@@ -1,0 +1,13 @@
+﻿// 面板端聊天样式聚合入口：按组件归属拆分，后续抽离展示组件时可直接 src 引用对应文件
+@use './shell';
+@use './conv';
+@use './welcome';
+@use './message';
+@use './block';
+@use './interaction';
+@use './result';
+@use './pager';
+@use './composer';
+@use './transitions';
+@use './markdown';
+@use './misc';

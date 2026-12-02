@@ -1,0 +1,126 @@
+/* 工具调用区块（中性描边：无背景 / #eee 边框 / 纯黑字体） */
+.tool-title {
+  color: #000000;
+
+  &.is-dark {
+    color: #e8e6f0;
+  }
+}
+
+.tool-box {
+  /* 内容自适应宽度（shrink-to-fit）：详情卡贴合内容，不再撑满整行；max-width 兜底防止窄屏溢出 */
+  width: fit-content;
+  max-width: 100%;
+  background: transparent;
+  border: 1px solid #eeeeee;
+  color: #000000;
+
+  &.is-dark {
+    background: transparent;
+    border-color: #3a3850;
+    color: #e8e6f0;
+  }
+}
+
+/* 状态徽章（黑白化：无背景 / #eee 边框 / 纯黑字体，状态靠文案与图标区分） */
+.tool-badge {
+  &.tool-badge-running {
+    background: transparent;
+    border: 1px solid #eeeeee;
+    color: #000000;
+
+    &.is-dark {
+      background: transparent;
+      border-color: #3a3850;
+      color: #e8e6f0;
+    }
+  }
+
+  &.tool-badge-done {
+    background: transparent;
+    
+    color: #000000;
+
+    &.is-dark {
+      background: transparent;
+      border-color: #3a3850;
+      color: #e8e6f0;
+    }
+  }
+}
+
+.tool-desc {
+  /* 描述为单行截断文本，限制其最大宽度（按字符单位，随字号缩放），
+     避免超长文案把 fit-content 的详情卡撑满整行；完整内容已有 title 悬浮提示 */
+  max-width: 60ch;
+  color: #000000;
+
+  &.is-dark {
+    color: #e8e6f0;
+  }
+}
+
+/* 工具调用汇总条：默认仅显示调用次数，点击展开详情 */
+.tool-summary {
+  /* 内容自适应宽度（shrink-to-fit）：汇总条贴合内容，不再撑满整行；max-width 兜底防止窄屏溢出 */
+  width: fit-content;
+  max-width: 100%;
+  background: transparent;
+  border: 1px solid #eeeeee;
+  color: #000000;
+  transition: background 0.2s ease, border-color 0.2s ease;
+
+  &:hover {
+    border-color: #d5d5d5;
+    background: #f7f7f8;
+  }
+
+  &.is-dark {
+    background: transparent;
+    border-color: #3a3850;
+    color: #e8e6f0;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: #4a4860;
+    }
+  }
+}
+
+.tool-summary-text {
+  color: #000000;
+
+  &.is-dark {
+    color: #e8e6f0;
+  }
+}
+
+/* 调用次数徽章（黑白化：无背景 / #eee 边框 / 纯黑字体） */
+.tool-count-badge {
+  background: transparent;
+  border: 1px solid #eeeeee;
+  color: #000000;
+  line-height: 1;
+
+  &.is-dark {
+    background: transparent;
+    border-color: #3a3850;
+    color: #e8e6f0;
+  }
+}
+
+/* 展开/收起箭头图标：展开时旋转 180° */
+.tool-toggle-icon {
+  color: #000000;
+  font-size: 10px;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
+
+  &.is-expanded {
+    transform: rotate(180deg);
+  }
+
+  &.is-dark {
+    color: #e8e6f0;
+  }
+}
+

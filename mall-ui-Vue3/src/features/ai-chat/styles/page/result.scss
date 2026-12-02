@@ -1,0 +1,73 @@
+/* ===== 业务结果条（200 成功 / 500 失败 / 8001 菜单导航）：与 RAG、工具区块一致的中性描边 ===== */
+.result-banner {
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid #eeeeee;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #000000;
+
+  &.is-dark {
+    border-color: #3a3850;
+    color: #e8e6f0;
+  }
+
+  /* 失败条加重：浅灰底 + 左侧黑色色条，在不引入彩色的前提下提升可扫读性 */
+  &.result-banner-error {
+    background: #f7f7f8;
+    border-color: #e5e5e5;
+    border-left: 3px solid #000000;
+    padding-left: 10px;
+  }
+
+  &.result-banner-error .result-banner-text {
+    font-weight: 500;
+  }
+
+  &.result-banner-error.is-dark {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: #4a4860;
+    border-left-color: #e8e6f0;
+  }
+}
+
+.result-banner-icon {
+  flex-shrink: 0;
+  font-size: 14px;
+}
+
+.result-banner-text {
+  word-break: break-word;
+  /* 保留后端 msg 中的换行：批量部分失败、"岗位歧义"等场景会用 \n- 列表拼接明细 */
+  white-space: pre-line;
+}
+
+/* 结果条按钮：组件自包含主按钮样式（原复用 .interaction-btn-primary，抽离后不再跨组件依赖） */
+.result-banner-action {
+  flex-shrink: 0;
+  height: 30px;
+  line-height: 1;
+  white-space: nowrap;
+  border: none;
+  cursor: pointer;
+  background: #3b82f6;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(59, 130, 246, 0.25);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &:not(:disabled):hover {
+    background: #2563eb;
+    transform: translateY(-1px);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}

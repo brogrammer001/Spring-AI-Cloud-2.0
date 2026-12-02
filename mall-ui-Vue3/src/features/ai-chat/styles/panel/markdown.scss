@@ -1,0 +1,126 @@
+/* Markdown 内容（v-html 注入节点无 scoped 属性，需使用 :deep） */
+.ai-msg__text.markdown-body {
+  font-size: 13px;
+  line-height: 1.75;
+  color: #dcdcdc;
+}
+
+.ai-msg__text :deep(p),
+.ai-msg__text :deep(ul),
+.ai-msg__text :deep(ol),
+.ai-msg__text :deep(pre),
+.ai-msg__text :deep(blockquote),
+.ai-msg__text :deep(table) {
+  margin: 0 0 8px;
+}
+
+.ai-msg__text :deep(p:last-child),
+.ai-msg__text :deep(ul:last-child),
+.ai-msg__text :deep(ol:last-child),
+.ai-msg__text :deep(pre:last-child) {
+  margin-bottom: 0;
+}
+
+.ai-msg__text :deep(ul),
+.ai-msg__text :deep(ol) {
+  padding-left: 18px;
+}
+
+.ai-msg__text :deep(li) {
+  margin: 3px 0;
+}
+
+.ai-msg__text :deep(pre) {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #111;
+  border: 1px solid #2c2c2c;
+  overflow-x: auto;
+}
+
+.ai-msg__text :deep(pre code) {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ai-msg__text :deep(:not(pre) > code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #2c2c2c;
+  color: #7ee2a8;
+  font-size: 12px;
+}
+
+.ai-msg__text :deep(blockquote) {
+  padding: 4px 10px;
+  border-left: 3px solid #3a3a3a;
+  color: #9a9a9a;
+  background: #202020;
+  border-radius: 4px;
+}
+
+.ai-msg__text :deep(a) {
+  color: #4ade80;
+  text-decoration: none;
+}
+
+.ai-msg__text :deep(.ai-table-wrap) {
+  overflow-x: auto;
+  margin-bottom: 8px;
+}
+
+.ai-msg__text :deep(.ai-table-wrap table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ai-msg__text :deep(.ai-table-wrap th),
+.ai-msg__text :deep(.ai-table-wrap td) {
+  border: 1px solid #3a3a3a;
+  padding: 5px 8px;
+  max-width: 240px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.ai-msg__text :deep(.ai-table-wrap th) {
+  background: #2a2a2a;
+  color: #e5e5e5;
+  white-space: nowrap;
+}
+
+/* 9999 查询结果表格 */
+.ai-msg__text :deep(.ai-data-table) {
+  width: auto;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.ai-msg__text :deep(.ai-data-table th),
+.ai-msg__text :deep(.ai-data-table td) {
+  border: 1px solid #3a3a3a;
+  padding: 5px 8px;
+  text-align: left;
+  max-width: 220px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.ai-msg__text :deep(.ai-data-table th) {
+  background: #2a2a2a;
+  color: #e5e5e5;
+  white-space: nowrap;
+}
+
+.ai-msg__text :deep(.ai-data-table td) {
+  color: #cfcfcf;
+}
+
+.ai-msg__text :deep(.echarts-wrap) {
+  margin: 6px 0;
+}
+

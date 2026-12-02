@@ -1,0 +1,5 @@
+// 页面端聊天样式聚合入口
+// pager / result / interaction / rag / tool 已随组件抽离，由对应组件自行引用
+@use './base';
+@use './message';
+@use './rest';

@@ -1,0 +1,52 @@
+.route-dialog .el-dialog__body {
+  padding: 0;
+  overflow: hidden;
+}
+.route-dialog .el-dialog__header {
+  border-bottom: 1px solid #e5e7eb;
+  margin-right: 0;
+  padding: 16px 20px;
+}
+.route-dialog .el-dialog {
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+/* ===== 用户气泡内 Markdown 元素适配 =====
+   用户消息走 Markdown 渲染（mdUser），v-html 注入的子元素无 scoped 属性，
+   故本块样式需放在非 scoped 样式中才能命中 */
+.user-bubble .markdown-body {
+  font-size: 15px;
+}
+
+/* AI 消息 Markdown 排版（贴近 DeepSeek：16px / 1.7）
+   all.scss 的 .markdown-body(15px/1.6) 会覆盖容器继承值，这里按 AI 场景覆盖回来 */
+.ai-content .markdown-body {
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+/* 代码块对齐 DeepSeek 官方 token --dsw-font-markdown-code-block（13px / 22px） */
+.ai-content .markdown-body pre code {
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.user-bubble .markdown-body p:last-child,
+.user-bubble .markdown-body ul:last-child,
+.user-bubble .markdown-body ol:last-child,
+.user-bubble .markdown-body pre:last-child,
+.user-bubble .markdown-body blockquote:last-child {
+  margin-bottom: 0;
+}
+
+.user-bubble .markdown-body p:first-child,
+.user-bubble .markdown-body ul:first-child,
+.user-bubble .markdown-body ol:first-child {
+  margin-top: 0;
+}
+
+.user-bubble .markdown-body a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
