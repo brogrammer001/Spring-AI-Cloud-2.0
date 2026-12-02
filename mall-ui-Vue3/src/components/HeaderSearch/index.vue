@@ -154,8 +154,14 @@ function initFuse(list) {
 
 function generateRoutes(routes, basePath = '', prefixTitle = []) {
   let res = []
+  if (!Array.isArray(routes)) {
+    return res
+  }
   for (const r of routes) {
-    if (r.hidden) { continue }
+    // 后端菜单可能存在没有 path 的节点（如占位目录），跳过避免搜索索引构建报错
+    if (!r || r.hidden || typeof r.path !== 'string') {
+      continue
+    }
     const p = r.path.length > 0 && r.path[0] === '/' ? r.path : '/' + r.path
     const data = {
       path: !isHttp(r.path) ? getNormalPath(basePath + p) : r.path,
@@ -237,7 +243,7 @@ function escapeRegExp(str) {
 }
 
 onMounted(() => {
-  searchPool.value = generateRoutes(routes.value)
+  searchPool.value = generateRoutes(routes.value || [])
 })
 
 watch(searchPool, (list) => {

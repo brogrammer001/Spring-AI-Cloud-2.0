@@ -9,7 +9,10 @@ import com.mall.common.core.utils.uuid.IdUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 知识库Service业务层处理
@@ -44,6 +47,27 @@ public class KbKnowledgeBaseServiceImpl implements IKbKnowledgeBaseService {
     @Override
     public List<KbKnowledgeBase> selectKbKnowledgeBaseList(KbKnowledgeBase kbKnowledgeBase) {
         return kbKnowledgeBaseMapper.selectKbKnowledgeBaseList(kbKnowledgeBase);
+    }
+
+    /**
+     * 批量查询知识库名称
+     *
+     * @param ids 知识库主键集合
+     * @return 知识库ID -> 名称
+     */
+    @Override
+    public Map<String, String> selectNameMapByIds(Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        List<KbKnowledgeBase> list = kbKnowledgeBaseMapper.selectKbKnowledgeBaseByIds(ids.toArray(new String[0]));
+        Map<String, String> nameMap = new HashMap<>(list.size());
+        for (KbKnowledgeBase kb : list) {
+            if (kb.getId() != null) {
+                nameMap.put(kb.getId(), kb.getName());
+            }
+        }
+        return nameMap;
     }
 
     /**

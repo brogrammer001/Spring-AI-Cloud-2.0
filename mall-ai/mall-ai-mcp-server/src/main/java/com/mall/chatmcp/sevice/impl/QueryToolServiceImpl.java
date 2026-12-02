@@ -89,7 +89,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
     private final ObjectMapper objectMapper = new ObjectMapper()
         .setDefaultPropertyInclusion(JsonInclude.Include.NON_NULL);
 
-    @Tool(description = "查询用户列表。可选筛选：用户名、手机号、账号状态、部门名称。返回用户数据（不含密码）。 [JSON]")
+    @Tool(name = "查询用户", description = "查询用户列表。可选筛选：用户名、手机号、账号状态、部门名称。返回用户数据（不含密码）。 [JSON]")
     public AjaxResult queryUsers(
         @ToolParam(required = false, description = "用户名，模糊匹配") String userName,
         @ToolParam(required = false, description = "手机号码，模糊匹配") String phonenumber,
@@ -119,7 +119,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询用户列表");
     }
 
-    @Tool(description = "查询角色列表。可选筛选：角色名称、状态。 [JSON]")
+    @Tool(name = "查询角色", description = "查询角色列表。可选筛选：角色名称、状态。 [JSON]")
     public AjaxResult queryRoles(
         @ToolParam(required = false, description = "角色名称，模糊匹配") String roleName,
         @ToolParam(required = false, description = "状态：0=正常 1=停用") String status,
@@ -139,7 +139,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询角色列表");
     }
 
-    @Tool(description = "查询部门列表。可选筛选：部门名称、状态。 [JSON]")
+    @Tool(name = "查询部门", description = "查询部门列表。可选筛选：部门名称、状态。 [JSON]")
     public AjaxResult queryDepts(
         @ToolParam(required = false, description = "部门名称，模糊匹配") String deptName,
         @ToolParam(required = false, description = "状态：0=正常 1=停用") String status,
@@ -160,7 +160,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询部门列表");
     }
 
-    @Tool(description = "查询字典类型列表。可选筛选：字典名称、状态。 [JSON]")
+    @Tool(name = "查询字典类型", description = "查询字典类型列表。可选筛选：字典名称、状态。 [JSON]")
     public AjaxResult queryDictTypes(
         @ToolParam(required = false, description = "字典名称，模糊匹配") String dictName,
         @ToolParam(required = false, description = "状态：0=正常 1=停用") String status,
@@ -180,7 +180,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询字典类型列表");
     }
 
-    @Tool(description = "查询指定字典类型下的字典数据。参数：字典类型编码(dictType)必填，可选筛选字典标签。 [JSON]")
+    @Tool(name = "查询字典数据", description = "查询指定字典类型下的字典数据。参数：字典类型编码(dictType)必填，可选筛选字典标签。 [JSON]")
     public AjaxResult queryDictDatas(
         @ToolParam(description = "字典类型编码，如 sys_user_sex") String dictType,
         @ToolParam(required = false, description = "字典标签，模糊匹配") String dictLabel,
@@ -203,7 +203,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询字典数据列表");
     }
 
-    @Tool(description = "查询系统参数配置列表。可选筛选：参数名称、参数键名。 [JSON]")
+    @Tool(name = "查询参数配置", description = "查询系统参数配置列表。可选筛选：参数名称、参数键名。 [JSON]")
     public AjaxResult queryConfigs(
         @ToolParam(required = false, description = "参数名称，模糊匹配") String configName,
         @ToolParam(required = false, description = "参数键名，模糊匹配") String configKey,
@@ -223,7 +223,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询参数配置列表");
     }
 
-    @Tool(description = "查询通知公告列表。可选筛选：公告标题、公告类型。 [JSON]")
+    @Tool(name = "查询公告", description = "查询通知公告列表。可选筛选：公告标题、公告类型。 [JSON]")
     public AjaxResult queryNotices(
         @ToolParam(required = false, description = "公告标题，模糊匹配") String noticeTitle,
         @ToolParam(required = false, description = "公告类型：1=通知 2=公告") String noticeType,
@@ -243,7 +243,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询通知公告列表");
     }
 
-    @Tool(description = "查询岗位列表。可选筛选：岗位名称、状态。 [JSON]")
+    @Tool(name = "查询岗位", description = "查询岗位列表。可选筛选：岗位名称、状态。 [JSON]")
     public AjaxResult queryPosts(
         @ToolParam(required = false, description = "岗位名称，模糊匹配") String postName,
         @ToolParam(required = false, description = "状态：0=正常 1=停用") String status,
@@ -263,7 +263,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询岗位列表");
     }
 
-    @Tool(description = "查询定时任务列表。可选筛选：任务名称、状态。 [JSON]")
+    @Tool(name = "查询定时任务", description = "查询定时任务列表。可选筛选：任务名称、状态。 [JSON]")
     public AjaxResult queryJobs(
         @ToolParam(required = false, description = "任务名称，模糊匹配") String jobName,
         @ToolParam(required = false, description = "状态：0=正常 1=暂停") String status,
@@ -283,7 +283,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询定时任务列表");
     }
 
-    @Tool(description = "查询定时任务调度日志。可选筛选：任务名称、执行状态。 [JSON]")
+    @Tool(name = "查询调度日志", description = "查询定时任务调度日志。可选筛选：任务名称、执行状态。 [JSON]")
     public AjaxResult queryJobLogs(
         @ToolParam(required = false, description = "任务名称，模糊匹配") String jobName,
         @ToolParam(required = false, description = "执行状态：0=成功 1=失败") String status,
@@ -303,7 +303,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询任务调度日志");
     }
 
-    @Tool(description = "查询系统操作日志。可选筛选：操作模块、操作人、状态。 [JSON]")
+    @Tool(name = "查询操作日志", description = "查询系统操作日志。可选筛选：操作模块、操作人、状态。 [JSON]")
     public AjaxResult queryOperLogs(
         @ToolParam(required = false, description = "操作模块标题，模糊匹配") String title,
         @ToolParam(required = false, description = "操作人员账号，模糊匹配") String operName,
@@ -325,7 +325,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询操作日志");
     }
 
-    @Tool(description = "查询用户登录日志。可选筛选：用户名、登录IP、登录状态。 [JSON]")
+    @Tool(name = "查询登录日志", description = "查询用户登录日志。可选筛选：用户名、登录IP、登录状态。 [JSON]")
     public AjaxResult queryLoginInfos(
         @ToolParam(required = false, description = "用户名，模糊匹配") String userName,
         @ToolParam(required = false, description = "登录IP地址，模糊匹配") String ipaddr,
@@ -347,7 +347,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询登录日志");
     }
 
-    @Tool(description = "查询当前在线用户列表。可选筛选：登录IP、用户名。返回会话编号(tokenId)、登录地点、浏览器等信息。 [JSON]")
+    @Tool(name = "查询在线用户", description = "查询当前在线用户列表。可选筛选：登录IP、用户名。返回会话编号(tokenId)、登录地点、浏览器等信息。 [JSON]")
     public AjaxResult queryOnlineUsers(
         @ToolParam(required = false, description = "登录IP地址，模糊匹配") String ipaddr,
         @ToolParam(required = false, description = "用户名，模糊匹配") String userName,
@@ -367,7 +367,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询在线用户列表");
     }
 
-    @Tool(description = "查询某用户收到的公告及已读状态（含未读数量统计）。参数：用户名(userName)必填。 [JSON]")
+    @Tool(name = "查询用户公告", description = "查询某用户收到的公告及已读状态（含未读数量统计）。参数：用户名(userName)必填。 [JSON]")
     public AjaxResult queryUserNotices(
         @ToolParam(description = "用户名，精确匹配") String userName,
         @ToolParam(required = false, description = "返回条数上限，默认20，最大200") Integer limit) {
@@ -394,7 +394,7 @@ public class QueryToolServiceImpl extends BaseToolServiceImpl {
         }, "查询用户公告列表");
     }
 
-    @Tool(description = "查询某公告的已读用户名单。参数：公告ID(noticeId)或公告标题(noticeTitle)。 [JSON]")
+    @Tool(name = "查询公告已读名单", description = "查询某公告的已读用户名单。参数：公告ID(noticeId)或公告标题(noticeTitle)。 [JSON]")
     public AjaxResult queryNoticeReadUsers(
         @ToolParam(required = false, description = "公告ID，优先使用") Long noticeId,
         @ToolParam(required = false, description = "公告标题，模糊匹配") String noticeTitle,

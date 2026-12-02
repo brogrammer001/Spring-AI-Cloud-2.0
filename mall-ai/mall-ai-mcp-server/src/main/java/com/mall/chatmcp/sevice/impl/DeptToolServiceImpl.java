@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.Validator;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,9 +28,9 @@ public class DeptToolServiceImpl extends BaseToolServiceImpl {
         super.setValidator(validator);
     }
 
-    @Tool(description = "部门数据的新增、修改、删除。参数包含 operationType(add/update/delete)和部门实体。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    @Tool(name = "部门管理", description = "部门数据的新增、修改、删除。参数包含 operationType(add/update/delete)和部门实体。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
     public AjaxResult deptCrud(SysDeptBo deptBo) {
-        AjaxResult gate = crudGate(deptBo, "deptCrud", "部门", OPS_CRUD, "deptName");
+        AjaxResult gate = crudGate(deptBo, "部门管理", "部门", OPS_CRUD, "deptName");
         if (gate != null) {
             return gate;
         }
@@ -112,21 +113,16 @@ public class DeptToolServiceImpl extends BaseToolServiceImpl {
     }
 
     private AjaxResult handleDeptUpdate(SysDeptBo deptBo) {
-        Long deptId = deptBo.getDeptId();
-        if (deptId == null) {
-            if (deptBo.getDeptName() == null || deptBo.getDeptName().isEmpty()) {
-                return formMissing("修改操作必须传入部门名称，请补充", deptBo, "deptName");
-            }
-            List<SysDept> depts = getDeptsByConditions(deptBo);
-            if (depts.isEmpty()) {
-                return AjaxResult.error("部门不存在：" + deptBo.getDeptName());
-            }
-            if (depts.size() > 1) {
-                return formSelect("查询到 " + depts.size() + " 个部门，请选择要修改的部门：",
-                    deptBo, depts, SysDept::getDeptId, this::deptLabel, "deptId", "部门");
-            }
-            deptId = depts.getFirst().getDeptId();
+        TargetResolution target = resolveTargetId(deptBo, deptBo.getDeptId(), "deptName",
+            "修改操作必须传入部门名称，请补充", "部门",
+            () -> getDeptsByConditions(deptBo), SysDept::getDeptId,
+            depts -> disambiguation("查询到 " + depts.size() + " 个部门，请选择要修改的部门：",
+                deptBo, depts, SysDept::getDeptName, this::deptLabel, null, "deptName", "部门名称", false,
+                List.of(refineField("deptName", "部门名称"), refineField("parentName", "上级部门"))));
+        if (!target.isResolved()) {
+            return target.getResponse();
         }
+        Long deptId = target.getId();
 
         SysDept sysDept = new SysDept();
         BeanUtils.copyProperties(deptBo, sysDept);
@@ -151,182 +147,179 @@ public class DeptToolServiceImpl extends BaseToolServiceImpl {
     }
 
     private AjaxResult handleDeptDelete(SysDeptBo deptBo) {
-        Long deptId = deptBo.getDeptId();
-        if (deptId == null) {
-            if (deptBo.getDeptName() == null || deptBo.getDeptName().isEmpty()) {
-                return formMissing("删除操作必须传入部门名称，请补充", deptBo, "deptName");
-            }
-            List<SysDept> depts = getDeptsByConditions(deptBo);
-            if (depts.isEmpty()) {
-                return AjaxResult.error("部门不存在：" + deptBo.getDeptName());
-            }
-            if (depts.size() > 1) {
-                return formSelect("查询到 " + depts.size() + " 个部门，请选择要删除的部门：",
-                    deptBo, depts, SysDept::getDeptId, this::deptLabel, "deptId", "部门");
-            }
-            deptId = depts.getFirst().getDeptId();
+        if ("selectAll".equals(deptBo.getAction())) {
+            return batchDeptCrud("delete", toDeptBoList(deptBo.getSelectedNames()), deptBo.getConfirmed());
+        }
+        TargetResolution target = resolveTargetId(deptBo, deptBo.getDeptId(), "deptName",
+            "删除操作必须传入部门名称，请补充", "部门",
+            () -> getDeptsByConditions(deptBo), SysDept::getDeptId,
+            depts -> disambiguation("查询到 " + depts.size() + " 个部门，请选择要删除的部门：",
+                deptBo, depts, SysDept::getDeptName, this::deptLabel, null, "deptName", "部门名称", true,
+                List.of(refineField("deptName", "部门名称"),
+                    refineField("parentName", "上级部门"))));
+        if (!target.isResolved()) {
+            return target.getResponse();
         }
 
-        R<Boolean> result = remoteDeptService.deleteDept(deptId);
+        R<Boolean> result = remoteDeptService.deleteDept(target.getId());
         return result.getCode() == 200 && result.getData() ? AjaxResult.success("删除成功") : AjaxResult.error(result.getMsg());
     }
 
-    @Tool(description = "批量新增部门。参数：部门列表(deptList)，每个元素需包含部门名称，可填写父部门名称、负责人、联系电话、排序等。未填父部门时挂到根部门。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
-    public AjaxResult batchAddDepts(
+    @Tool(name = "批量部门管理", description = "批量新增、修改、删除部门。operationType：add 新增 / update 修改 / delete 删除；deptList：部门信息列表。新增需填写部门名称，可填写父部门名称、负责人、联系电话、排序等，未填父部门时挂到根部门；修改需携带部门名称(deptName)或部门ID(deptId)用于定位，另可填写父部门名称、负责人、联系电话、排序、状态、备注等要修改的字段；删除按部门名称(deptName)或部门ID(deptId)定位。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    public AjaxResult batchDeptCrud(
+            @ToolParam(description = "操作类型：add 新增 / update 修改 / delete 删除") String operationType,
             @ToolParam(description = "部门信息列表") List<SysDeptBo> deptList,
             @ToolParam(description = "用户确认标志，用户在前端点击同意按钮后为true，AI不要自行设置该值") Boolean confirmed) {
         return executeWithErrorHandling(() -> {
+            if (operationType == null || operationType.isEmpty()) {
+                return operationForm(null, OPS_CRUD);
+            }
+            String op = operationType.toLowerCase();
+            if (!List.of("add", "update", "delete").contains(op)) {
+                return AjaxResult.error("不支持的操作类型：" + operationType + "，请使用：add、update、delete");
+            }
             AjaxResult sizeCheck = checkBatchSize(deptList, "部门");
             if (sizeCheck != null) {
                 return sizeCheck;
             }
-            for (SysDeptBo deptBo : deptList) {
-                AjaxResult validateResult = validate(deptBo);
-                if (validateResult != null) {
-                    return validateResult;
+            if ("add".equals(op)) {
+                for (SysDeptBo deptBo : deptList) {
+                    AjaxResult validateResult = validate(deptBo);
+                    if (validateResult != null) {
+                        return validateResult;
+                    }
                 }
             }
             if (!Boolean.TRUE.equals(confirmed)) {
                 Map<String, Object> args = new LinkedHashMap<>();
+                args.put("operationType", op);
                 args.put("deptList", deptList.stream().map(this::toMap).toList());
-                return confirmResult("batchAddDepts", "add", "确认批量新增部门",
-                    "即将批量新增 " + deptList.size() + " 个部门，请确认是否继续。", args);
+                String detail = "delete".equals(op)
+                    ? "：" + joinNames(deptList.stream().map(this::deptLabelOf).toList())
+                    : "";
+                return confirmResult("批量部门管理", op, "确认批量" + opLabel(op) + "部门",
+                    "即将批量" + opLabel(op) + " " + deptList.size() + " 个部门" + detail + "，请确认是否继续。", args);
             }
-            BatchResult batch = new BatchResult("成功新增：", "以下部门新增失败：");
-            for (SysDeptBo deptBo : deptList) {
-                SysDept sysDept = new SysDept();
-                BeanUtils.copyProperties(deptBo, sysDept);
+            BatchResult batch = new BatchResult("成功" + opLabel(op) + "：", "以下部门" + opLabel(op) + "失败：");
+            for (SysDeptBo item : deptList) {
+                String label = deptLabelOf(item);
+                switch (op) {
+                    case "add" -> {
+                        SysDept sysDept = new SysDept();
+                        BeanUtils.copyProperties(item, sysDept);
 
-                Long parentId = deptBo.getParentId();
-                if (parentId == null && deptBo.getParentName() != null && !deptBo.getParentName().isEmpty()) {
-                    List<SysDept> parentDepts = getDeptsByName(deptBo.getParentName());
-                    if (parentDepts.isEmpty()) {
-                        batch.addFail(deptBo.getDeptName(), "父部门不存在：" + deptBo.getParentName());
-                        continue;
-                    }
-                    if (parentDepts.size() > 1) {
-                        batch.addFail(deptBo.getDeptName(), "父部门名称匹配到多条记录，请携带父部门ID");
-                        continue;
-                    }
-                    parentId = parentDepts.getFirst().getDeptId();
-                }
-                sysDept.setParentId(parentId == null ? 0L : parentId);
-                sysDept.setStatus("0");
+                        Long parentId = item.getParentId();
+                        if (parentId == null && item.getParentName() != null && !item.getParentName().isEmpty()) {
+                            List<SysDept> parentDepts = getDeptsByName(item.getParentName());
+                            if (parentDepts.isEmpty()) {
+                                batch.addFail(label, "父部门不存在：" + item.getParentName());
+                                continue;
+                            }
+                            if (parentDepts.size() > 1) {
+                                batch.addFail(label, "父部门名称匹配到多条记录，请携带父部门ID");
+                                continue;
+                            }
+                            parentId = parentDepts.getFirst().getDeptId();
+                        }
+                        sysDept.setParentId(parentId == null ? 0L : parentId);
+                        sysDept.setStatus("0");
 
-                R<Boolean> result = remoteDeptService.addDept(sysDept);
-                if (result.getCode() == 200 && result.getData()) {
-                    batch.addSuccess(deptBo.getDeptName());
-                } else {
-                    batch.addFail(deptBo.getDeptName(), result.getMsg());
+                        R<Boolean> result = remoteDeptService.addDept(sysDept);
+                        if (result.getCode() == 200 && result.getData()) {
+                            batch.addSuccess(label);
+                        } else {
+                            batch.addFail(label, result.getMsg());
+                        }
+                    }
+                    case "update" -> {
+                        if (item.getDeptId() == null && (item.getDeptName() == null || item.getDeptName().isEmpty())) {
+                            batch.addFail(label, "缺少部门名称或部门ID");
+                            continue;
+                        }
+                        TargetResolution target = resolveBatchDeptTarget(item, "匹配到多条记录，请携带部门ID");
+                        if (!target.isResolved()) {
+                            batch.addFail(label, target.getResponseMessage());
+                            continue;
+                        }
+
+                        SysDept sysDept = new SysDept();
+                        BeanUtils.copyProperties(item, sysDept);
+                        sysDept.setDeptId(target.getId());
+
+                        Long parentId = item.getParentId();
+                        if (parentId == null && item.getParentName() != null && !item.getParentName().isEmpty()) {
+                            List<SysDept> parentDepts = getDeptsByName(item.getParentName());
+                            if (parentDepts.isEmpty()) {
+                                batch.addFail(label, "父部门不存在：" + item.getParentName());
+                                continue;
+                            }
+                            if (parentDepts.size() > 1) {
+                                batch.addFail(label, "父部门名称匹配到多条记录，请携带父部门ID");
+                                continue;
+                            }
+                            parentId = parentDepts.getFirst().getDeptId();
+                        }
+                        if (parentId != null) {
+                            sysDept.setParentId(parentId);
+                        }
+
+                        R<Boolean> result = remoteDeptService.updateDept(sysDept);
+                        if (result.getCode() == 200 && result.getData()) {
+                            batch.addSuccess(label);
+                        } else {
+                            batch.addFail(label, result.getMsg());
+                        }
+                    }
+                    case "delete" -> {
+                        if (item.getDeptId() == null && (item.getDeptName() == null || item.getDeptName().isEmpty())) {
+                            batch.addFail(label, "缺少部门名称或部门ID");
+                            continue;
+                        }
+                        TargetResolution target = resolveBatchDeptTarget(item,
+                            "匹配到多条记录，请使用更精确的部门名称或先查询部门ID");
+                        if (!target.isResolved()) {
+                            batch.addFail(label, target.getResponseMessage());
+                            continue;
+                        }
+                        R<Boolean> result = remoteDeptService.deleteDept(target.getId());
+                        if (result.getCode() == 200 && result.getData()) {
+                            batch.addSuccess(label);
+                        } else {
+                            batch.addFail(label, result.getMsg());
+                        }
+                    }
+                    default -> batch.addFail(label, "不支持的操作类型：" + op);
                 }
             }
             return batch.toResult();
-        }, "批量新增部门");
+        }, "批量部门管理");
     }
 
-    @Tool(description = "批量删除部门。参数：部门名称列表(deptNames)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
-    public AjaxResult batchDeleteDepts(
-            @ToolParam(description = "部门名称列表，例如 [\"财务部\",\"研发部\"]") List<String> deptNames,
-            @ToolParam(description = "用户确认标志，用户在前端点击同意按钮后为true，AI不要自行设置该值") Boolean confirmed) {
-        return executeWithErrorHandling(() -> {
-            AjaxResult sizeCheck = checkBatchSize(deptNames, "部门");
-            if (sizeCheck != null) {
-                return sizeCheck;
-            }
-            if (!Boolean.TRUE.equals(confirmed)) {
-                Map<String, Object> args = new LinkedHashMap<>();
-                args.put("deptNames", deptNames);
-                return confirmResult("batchDeleteDepts", "delete", "确认批量删除部门",
-                    "即将批量删除 " + deptNames.size() + " 个部门：" + joinNames(deptNames) + "，请确认是否继续。", args);
-            }
-            BatchResult batch = new BatchResult("成功删除：", "以下部门删除失败：");
-            for (String deptName : deptNames) {
-                List<SysDept> depts = getDeptsByName(deptName);
-                if (depts.isEmpty()) {
-                    batch.addFail(deptName, "部门不存在");
-                    continue;
-                }
-                if (depts.size() > 1) {
-                    batch.addFail(deptName, "匹配到多条记录，请使用更精确的部门名称或先查询部门ID");
-                    continue;
-                }
-                R<Boolean> result = remoteDeptService.deleteDept(depts.getFirst().getDeptId());
-                if (result.getCode() == 200 && result.getData()) {
-                    batch.addSuccess(deptName);
-                } else {
-                    batch.addFail(deptName, result.getMsg());
-                }
-            }
-            return batch.toResult();
-        }, "批量删除部门");
+    /**
+     * 批量场景的目标解析：失败时用 response 承载「不存在/匹配多条」提示，便于逐条汇总
+     */
+    private TargetResolution resolveBatchDeptTarget(SysDeptBo item, String multipleMessage) {
+        return resolveTargetId(item, item.getDeptId(), "deptName",
+            "缺少部门名称或部门ID", "部门",
+            () -> getDeptsByName(item.getDeptName()), SysDept::getDeptId,
+            depts -> AjaxResult.error(multipleMessage));
     }
 
-    @Tool(description = "批量修改部门。参数：部门列表(deptList)，每个元素需包含部门名称(deptName)或部门ID(deptId)用于定位，另可填写父部门名称、负责人、联系电话、排序、状态、备注等要修改的字段。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
-    public AjaxResult batchUpdateDepts(
-            @ToolParam(description = "部门信息列表") List<SysDeptBo> deptList,
-            @ToolParam(description = "用户确认标志，用户在前端点击同意按钮后为true，AI不要自行设置该值") Boolean confirmed) {
-        return executeWithErrorHandling(() -> {
-            AjaxResult sizeCheck = checkBatchSize(deptList, "部门");
-            if (sizeCheck != null) {
-                return sizeCheck;
-            }
-            if (!Boolean.TRUE.equals(confirmed)) {
-                Map<String, Object> args = new LinkedHashMap<>();
-                args.put("deptList", deptList.stream().map(this::toMap).toList());
-                return confirmResult("batchUpdateDepts", "update", "确认批量修改部门",
-                    "即将批量修改 " + deptList.size() + " 个部门，请确认是否继续。", args);
-            }
-            BatchResult batch = new BatchResult("成功修改：", "以下部门修改失败：");
-            for (SysDeptBo deptBo : deptList) {
-                String label = deptBo.getDeptName() != null && !deptBo.getDeptName().isEmpty()
-                    ? deptBo.getDeptName() : "ID=" + deptBo.getDeptId();
-                Long deptId = deptBo.getDeptId();
-                if (deptId == null) {
-                    if (deptBo.getDeptName() == null || deptBo.getDeptName().isEmpty()) {
-                        batch.addFail(label, "缺少部门名称或部门ID");
-                        continue;
-                    }
-                    List<SysDept> depts = getDeptsByName(deptBo.getDeptName());
-                    if (depts.isEmpty()) {
-                        batch.addFail(label, "部门不存在");
-                        continue;
-                    }
-                    if (depts.size() > 1) {
-                        batch.addFail(label, "匹配到多条记录，请携带部门ID");
-                        continue;
-                    }
-                    deptId = depts.getFirst().getDeptId();
-                }
+    private String deptLabelOf(SysDeptBo deptBo) {
+        return deptBo.getDeptName() != null && !deptBo.getDeptName().isEmpty()
+            ? deptBo.getDeptName() : "ID=" + deptBo.getDeptId();
+    }
 
-                SysDept sysDept = new SysDept();
-                BeanUtils.copyProperties(deptBo, sysDept);
-                sysDept.setDeptId(deptId);
-
-                Long parentId = deptBo.getParentId();
-                if (parentId == null && deptBo.getParentName() != null && !deptBo.getParentName().isEmpty()) {
-                    List<SysDept> parentDepts = getDeptsByName(deptBo.getParentName());
-                    if (parentDepts.isEmpty()) {
-                        batch.addFail(label, "父部门不存在：" + deptBo.getParentName());
-                        continue;
-                    }
-                    if (parentDepts.size() > 1) {
-                        batch.addFail(label, "父部门名称匹配到多条记录，请携带父部门ID");
-                        continue;
-                    }
-                    parentId = parentDepts.getFirst().getDeptId();
-                }
-                if (parentId != null) {
-                    sysDept.setParentId(parentId);
-                }
-
-                R<Boolean> result = remoteDeptService.updateDept(sysDept);
-                if (result.getCode() == 200 && result.getData()) {
-                    batch.addSuccess(label);
-                } else {
-                    batch.addFail(label, result.getMsg());
-                }
-            }
-            return batch.toResult();
-        }, "批量修改部门");
+    private List<SysDeptBo> toDeptBoList(List<String> deptNames) {
+        List<SysDeptBo> list = new ArrayList<>();
+        if (deptNames == null) {
+            return list;
+        }
+        for (String deptName : deptNames) {
+            SysDeptBo bo = new SysDeptBo();
+            bo.setDeptName(deptName);
+            list.add(bo);
+        }
+        return list;
     }
 }

@@ -35,6 +35,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id}
     </select>
 
+    <select id="selectKbKnowledgeBaseByIds" resultMap="KbKnowledgeBaseResult">
+        select id, name from kb_knowledge_base where id in
+        <foreach item="id" collection="ids" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
     <insert id="insertKbKnowledgeBase" parameterType="KbKnowledgeBase">
         insert into kb_knowledge_base
         <trim prefix="(" suffix=")" suffixOverrides=",">

@@ -2,7 +2,9 @@ package com.mall.aichat.service;
 
 import com.mall.aichat.domain.KbKnowledgeBase;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 知识库Service接口
@@ -27,6 +29,14 @@ public interface IKbKnowledgeBaseService
      * @return 知识库集合
      */
     public List<KbKnowledgeBase> selectKbKnowledgeBaseList(KbKnowledgeBase kbKnowledgeBase);
+
+    /**
+     * 批量查询知识库名称
+     *
+     * @param ids 知识库主键集合
+     * @return 知识库ID -> 名称
+     */
+    public Map<String, String> selectNameMapByIds(Collection<String> ids);
 
     /**
      * 新增知识库

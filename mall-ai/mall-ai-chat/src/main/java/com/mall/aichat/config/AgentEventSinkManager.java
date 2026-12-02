@@ -40,9 +40,14 @@ public class AgentEventSinkManager {
 
     // 推送 RAG 检索状态事件（start / success / empty）
     public void emitRagRetrieve(String conversationId, String stage) {
+        emitRagRetrieve(conversationId, stage, null);
+    }
+
+    // 推送 RAG 检索状态事件，可携带引用信息等附加数据
+    public void emitRagRetrieve(String conversationId, String stage, Map<String, Object> metadata) {
         Sinks.Many<ChatStreamEvent> sink = sinks.get(conversationId);
         if (sink != null) {
-            sink.tryEmitNext(ChatStreamEvent.ragRetrieve(conversationId, stage, 0));
+            sink.tryEmitNext(ChatStreamEvent.ragRetrieve(conversationId, stage, 0, metadata));
         }
     }
 

@@ -13,6 +13,7 @@
         <module>mall-gen</module>
         <module>mall-job</module>
         <module>mall-file</module>
+        <module>mall-ms</module>
     </modules>
 
     <artifactId>mall-modules</artifactId>

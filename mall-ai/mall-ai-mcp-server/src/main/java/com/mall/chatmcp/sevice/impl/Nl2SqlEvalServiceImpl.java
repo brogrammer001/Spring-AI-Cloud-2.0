@@ -71,7 +71,7 @@ public class Nl2SqlEvalServiceImpl extends BaseToolServiceImpl {
         }
     }
 
-    @Tool(description = """
+    @Tool(name = "NL2SQL评测", description = """
         【NL2SQL评测工具】运行NL2SQL黄金评测集，统计SQL生成的准确率与失败用例明细。
         会逐条执行完整链路（召回+生成+执行+语义校验），全部用例约需1~3分钟，
         适合验证Prompt/检索改动效果或低峰期质量巡检时调用。无参数。

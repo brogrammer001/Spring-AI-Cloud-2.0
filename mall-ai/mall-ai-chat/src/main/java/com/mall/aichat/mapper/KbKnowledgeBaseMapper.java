@@ -1,6 +1,7 @@
 package com.mall.aichat.mapper;
 
 import com.mall.aichat.domain.KbKnowledgeBase;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -27,6 +28,14 @@ public interface KbKnowledgeBaseMapper
      * @return 知识库集合
      */
     public List<KbKnowledgeBase> selectKbKnowledgeBaseList(KbKnowledgeBase kbKnowledgeBase);
+
+    /**
+     * 根据主键批量查询知识库（仅取 id/name，用于检索引用信息补全）
+     *
+     * @param ids 知识库主键集合
+     * @return 知识库集合
+     */
+    public List<KbKnowledgeBase> selectKbKnowledgeBaseByIds(@Param("ids") String[] ids);
 
     /**
      * 新增知识库

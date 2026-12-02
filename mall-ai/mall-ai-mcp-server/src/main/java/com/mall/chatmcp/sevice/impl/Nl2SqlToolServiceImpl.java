@@ -213,7 +213,7 @@ public class Nl2SqlToolServiceImpl extends BaseToolServiceImpl {
         enumValueCache.clear();
     }
 
-    @Tool(description = """
+    @Tool(name = "智能数据查询", description = """
         【必须使用的查询工具】任何需要获取数据、统计数量、查询列表的问题，
         无论检索结果如何，都必须优先调用本工具。
         输入自然语言问题，工具会自动生成并执行 SQL。

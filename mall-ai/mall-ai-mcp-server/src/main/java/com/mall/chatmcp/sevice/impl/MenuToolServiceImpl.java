@@ -25,9 +25,9 @@ public class MenuToolServiceImpl extends BaseToolServiceImpl {
         super.setValidator(validator);
     }
 
-    @Tool(description = "菜单数据的新增、修改、删除。参数包含 operationType(add/update/delete)和菜单实体。菜单类型 M=目录 C=菜单 F=按钮；存在子菜单或已分配角色的菜单不允许删除。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    @Tool(name = "菜单管理", description = "菜单数据的新增、修改、删除。参数包含 operationType(add/update/delete)和菜单实体。菜单类型 M=目录 C=菜单 F=按钮；存在子菜单或已分配角色的菜单不允许删除。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
     public AjaxResult menuCrud(SysMenuBo menuBo) {
-        AjaxResult gate = crudGate(menuBo, "menuCrud", "菜单", OPS_CRUD, "menuName");
+        AjaxResult gate = crudGate(menuBo, "菜单管理", "菜单", OPS_CRUD, "menuName");
         if (gate != null) {
             return gate;
         }
@@ -101,8 +101,9 @@ public class MenuToolServiceImpl extends BaseToolServiceImpl {
             return AjaxResult.error("菜单不存在：" + menuBo.getMenuName());
         }
         if (menus.size() > 1) {
-            return formSelect("查询到 " + menus.size() + " 个菜单，请选择要" + op + "的菜单：",
-                menuBo, menus, SysMenuVo::getMenuId, this::menuLabel, "menuId", "菜单");
+            return disambiguation("查询到 " + menus.size() + " 个菜单，请选择要" + op + "的菜单：",
+                menuBo, menus, SysMenuVo::getMenuName, this::menuLabel, null, "menuName", "菜单名称", false,
+                List.of(refineField("menuName", "菜单名称")));
         }
         return menus.getFirst().getMenuId();
     }

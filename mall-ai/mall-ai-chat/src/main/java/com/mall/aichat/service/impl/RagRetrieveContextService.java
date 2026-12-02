@@ -1,7 +1,11 @@
 package com.mall.aichat.service.impl;
 
+import com.mall.aichat.constant.ChatConstants;
 import com.mall.aichat.domain.KbDocument;
+import com.mall.aichat.domain.KbReference;
+import com.mall.aichat.domain.RagRetrieveResult;
 import com.mall.aichat.service.IKbDocumentService;
+import com.mall.aichat.service.IKbKnowledgeBaseService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -43,12 +47,18 @@ public class RagRetrieveContextService {
     /** Reranker 启用时最终返回的TopN */
     private static final int TOP_N = 3;
 
+    /** 引用信息中分块内容摘要的最大长度 */
+    private static final int REFERENCE_SNIPPET_MAX_LEN = 120;
+
     @Autowired(required = false)
     @Qualifier("knowledgeVectorStore")
     private VectorStore knowledgeVectorStore;
 
     @Autowired
     private IKbDocumentService kbDocumentService;
+
+    @Autowired
+    private IKbKnowledgeBaseService kbKnowledgeBaseService;
 
     @Autowired
     private RerankerService rerankerService;
@@ -66,32 +76,98 @@ public class RagRetrieveContextService {
      * @param kbType   知识库类型（10-通用知识, 20-表结构专业知识, ...）
      * @return 检索到的文本片段，未检索到返回空字符串
      */
-    public String retrieveContext(String question, String kbType) {
+    /**
+     * 根据问题和知识库类型从向量库检索相关文档片段，并带出引用信息
+     * <p>
+     * 三步检索策略（知识库前置检查 → 反向匹配 → tags + knowledgeId 双重过滤 → Reranker 重排序）：
+     * 1. 知识库前置检查：查询 kbType 下是否有启用的知识库，无则跳过向量检索
+     * 2. 反向匹配：获取 kbType 下所有文档，在内存中按 knowledgeId 过滤 → 匹配 question 包含的 tag → 找出所有相似的 KbDocument
+     * 3. 向量检索：从匹配文档获取 getKnowledgeId，用 tags IN (...) AND knowledgeId IN (...) 双重过滤向量库
+     * 4. 重排序：对向量检索结果用 Reranker 二次排序，返回最相关的片段
+     *
+     * @param question 用户问题
+     * @param kbType   知识库类型（10-通用知识, 20-表结构专业知识, ...）
+     * @return 检索结果（上下文文本 + 引用信息），未检索到返回空结果
+     */
+    public RagRetrieveResult retrieve(String question, String kbType) {
         // 前置校验
         if (!validateInput(question, kbType)) {
-            return "";
+            return RagRetrieveResult.empty();
         }
 
         // ========== 第一步：标签匹配 → 找出所有相似 KbDocument，获取精确 tags 和 knowledgeId ==========
         MatchResult matchResult = matchDocumentsByTags(question, kbType);
         if (!matchResult.hasKnowledgeIds()) {
             log.info("[RAG检索] kbType={} 无启用的知识库，跳过检索", kbType);
-            return "";
+            return RagRetrieveResult.empty();
         }
 
         // ========== 第二步：向量检索（tags + knowledgeId 双重过滤） ==========
         List<Document> results = vectorSearch(question, matchResult);
         if (results.isEmpty()) {
             log.info("[RAG检索] kbType={} 向量检索未命中任何片段", kbType);
-            return "";
+            return RagRetrieveResult.empty();
         }
 
         // ========== 第三步：Reranker 重排序 ==========
         List<Document> finalResults = rerankAndTrim(question, results);
 
-        return finalResults.stream()
+        String context = finalResults.stream()
             .map(Document::getText)
             .collect(Collectors.joining("\n\n---\n\n"));
+
+        return new RagRetrieveResult(context, buildReferences(finalResults));
+    }
+
+    /**
+     * 兼容旧调用方式：仅返回拼接后的上下文文本
+     */
+    public String retrieveContext(String question, String kbType) {
+        return retrieve(question, kbType).context();
+    }
+
+    /**
+     * 构建引用信息：知识库名称 + 文档名称 + 分块ID + 分块内容摘要。
+     * <p>知识库名称按 ID 批量查询，避免逐条回表造成 N+1。</p>
+     */
+    private List<KbReference> buildReferences(List<Document> docs) {
+        Set<String> knowledgeIds = docs.stream()
+            .map(doc -> metadataString(doc, ChatConstants.KNOWLEDGE_ID))
+            .filter(Objects::nonNull)
+            .filter(id -> !id.isBlank())
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        Map<String, String> nameMap = knowledgeIds.isEmpty()
+            ? Map.of()
+            : kbKnowledgeBaseService.selectNameMapByIds(knowledgeIds);
+
+        List<KbReference> references = new ArrayList<>(docs.size());
+        for (Document doc : docs) {
+            String knowledgeId = metadataString(doc, ChatConstants.KNOWLEDGE_ID);
+            references.add(new KbReference(
+                knowledgeId,
+                knowledgeId == null ? null : nameMap.get(knowledgeId),
+                metadataString(doc, ChatConstants.KNOWLEDGE_FILENAME),
+                doc.getId(),
+                snippet(doc.getText())
+            ));
+        }
+        return references;
+    }
+
+    private String metadataString(Document doc, String key) {
+        Object value = doc.getMetadata().get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private String snippet(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.strip();
+        return trimmed.length() <= REFERENCE_SNIPPET_MAX_LEN
+            ? trimmed
+            : trimmed.substring(0, REFERENCE_SNIPPET_MAX_LEN) + "...";
     }
 
     /**

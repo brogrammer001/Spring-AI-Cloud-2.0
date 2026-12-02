@@ -8,9 +8,9 @@ package com.mall.common.core.constant;
 public class CacheConstants
 {
     /**
-     * 缓存有效期，默认720（分钟）
+     * 缓存有效期，默认600（分钟，即10小时）
      */
-    public final static long EXPIRATION = 720;
+    public final static long EXPIRATION = 600;
 
     /**
      * 缓存刷新时间，默认120（分钟）

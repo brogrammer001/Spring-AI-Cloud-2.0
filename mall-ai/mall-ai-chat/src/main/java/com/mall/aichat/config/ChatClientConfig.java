@@ -3,9 +3,8 @@ package com.mall.aichat.config;
 import com.mall.aichat.advisor.*;
 import com.mall.aichat.service.IAiAgentToolCallLogService;
 import com.mall.aichat.service.IAiMemoryFactService;
-import com.mall.aichat.service.IKbDocumentService;
 import com.mall.aichat.service.ISysChatHistoryService;
-import com.mall.aichat.service.impl.RerankerService;
+import com.mall.aichat.service.impl.RagRetrieveContextService;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import org.springframework.ai.chat.client.ChatClient;
@@ -106,8 +105,7 @@ public class ChatClientConfig {
                                      @Qualifier("knowledgeVectorStore") @Autowired(required = false) VectorStore knowledgeVectorStore,
                                      ToolSearchToolCallingAdvisor toolSearchAdvisor,
                                      ISysChatHistoryService sysChatHistoryService,
-                                     IKbDocumentService kbDocumentService,
-                                     RerankerService rerankerService,
+                                     RagRetrieveContextService ragRetrieveContextService,
                                      StringRedisTemplate mallRedisTemplate,
                                      AgentEventSinkManager agentEventSinkManager,
                                      SessionService sessionService,
@@ -130,7 +128,7 @@ public class ChatClientConfig {
 
         // 2. 知识库上下文查询 - 根据 vectorEnabled 和 knowledgeVectorStore 是否存在来决定
         if (vectorStoreEnabled && knowledgeVectorStore != null) {
-            advisors.add(RagContextQueryAdvisor.builder(knowledgeVectorStore, kbDocumentService, rerankerService, agentEventSinkManager, vectorStoreEnabled)
+            advisors.add(RagContextQueryAdvisor.builder(ragRetrieveContextService, agentEventSinkManager, vectorStoreEnabled)
                 .order(Ordered.HIGHEST_PRECEDENCE + 110)
                 .build());
         }

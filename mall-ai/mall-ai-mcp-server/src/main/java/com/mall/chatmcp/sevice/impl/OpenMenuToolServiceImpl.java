@@ -19,7 +19,7 @@ public class OpenMenuToolServiceImpl extends BaseToolServiceImpl {
     @Autowired
     private RemoteMenuService remoteMenuService;
 
-    @Tool(description = "菜单导航工具。输入：菜单名称。功能：获取菜单组件路径以供前端跳转。 [JSON]", returnDirect = true)
+    @Tool(name = "打开菜单", description = "菜单导航工具。输入：菜单名称。功能：获取菜单组件路径以供前端跳转。 [JSON]", returnDirect = true)
     public AjaxResult getMenu(
             @ToolParam(description = "菜单名称", required = false) String menuName,
             @ToolParam(description = "菜单ID，选择菜单后自动回传，无需手动填写", required = false) Long menuId) {

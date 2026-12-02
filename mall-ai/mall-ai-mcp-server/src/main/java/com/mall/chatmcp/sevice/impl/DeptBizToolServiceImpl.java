@@ -37,7 +37,7 @@ public class DeptBizToolServiceImpl extends BaseToolServiceImpl {
         super.setValidator(validator);
     }
 
-    @Tool(description = "创建部门并设置负责人，自动为负责人分配部门管理员角色。参数：部门信息(dept)、负责人用户名(adminUserName)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    @Tool(name = "创建部门及管理员", description = "创建部门并设置负责人，自动为负责人分配部门管理员角色。参数：部门信息(dept)、负责人用户名(adminUserName)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
     public AjaxResult createDeptWithAdmin(
             @ToolParam(description = "部门信息") SysDeptBo dept,
             @ToolParam(description = "用户名") String adminUserName) {
@@ -58,7 +58,7 @@ public class DeptBizToolServiceImpl extends BaseToolServiceImpl {
                 Map<String, Object> args = new LinkedHashMap<>();
                 args.put("dept", toMap(dept));
                 args.put("adminUserName", adminUserName);
-                return confirmResult("createDeptWithAdmin", "add", "确认创建部门",
+                return confirmResult("创建部门及管理员", "add", "确认创建部门",
                     "即将创建部门「" + dept.getDeptName() + "」并设置负责人「" + adminUserName + "」，请确认是否继续。", args);
             }
 
@@ -110,7 +110,7 @@ public class DeptBizToolServiceImpl extends BaseToolServiceImpl {
         }, "创建部门并设置负责人");
     }
 
-    @Tool(description = "批量创建部门结构。参数：部门信息列表(deptList)。按顺序创建，支持父子关系。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    @Tool(name = "批量创建部门", description = "批量创建部门结构。参数：部门信息列表(deptList)。按顺序创建，支持父子关系。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
     public AjaxResult batchCreateDepts(
             @ToolParam(description = "部门信息列表") List<SysDeptBo> deptList,
             @ToolParam(description = "用户确认标志，用户在前端点击同意按钮后为true，AI不要自行设置该值") Boolean confirmed) {
@@ -131,7 +131,7 @@ public class DeptBizToolServiceImpl extends BaseToolServiceImpl {
             if (!Boolean.TRUE.equals(confirmed)) {
                 Map<String, Object> args = new LinkedHashMap<>();
                 args.put("deptList", deptList.stream().map(this::toMap).toList());
-                return confirmResult("batchCreateDepts", "add", "确认批量创建部门",
+                return confirmResult("批量创建部门", "add", "确认批量创建部门",
                     "即将批量创建 " + deptList.size() + " 个部门，请确认是否继续。", args);
             }
 

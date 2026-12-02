@@ -23,7 +23,10 @@ public record ChatStreamEvent(
         return new ChatStreamEvent(ChatConstants.EVENT_TOOL_CALL, null, convId, content, idx, null);
     }
     public static ChatStreamEvent ragRetrieve(String convId, String content, int idx) {
-        return new ChatStreamEvent(ChatConstants.EVENT_RAG_RETRIEVE, null, convId, content, idx, null);
+        return ragRetrieve(convId, content, idx, null);
+    }
+    public static ChatStreamEvent ragRetrieve(String convId, String content, int idx, Map<String, Object> metadata) {
+        return new ChatStreamEvent(ChatConstants.EVENT_RAG_RETRIEVE, null, convId, content, idx, metadata);
     }
     public static ChatStreamEvent end(String convId, String msgId, Map<String,Object> meta) {
         return new ChatStreamEvent(ChatConstants.EVENT_MESSAGE_END, msgId, convId, null, null, meta);

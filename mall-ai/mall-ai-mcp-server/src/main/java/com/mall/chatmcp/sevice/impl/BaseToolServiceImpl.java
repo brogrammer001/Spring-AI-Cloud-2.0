@@ -18,6 +18,7 @@ import org.springframework.validation.Validator;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public abstract class BaseToolServiceImpl implements BaseToolService {
 
@@ -35,6 +36,9 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
 
     /** 批量操作单次最多处理条数，防止超大列表导致长时间执行 */
     protected static final int MAX_BATCH_SIZE = 100;
+
+    /** 消歧表单一次最多展示的候选条数，超出部分提示用户补充筛选条件 */
+    protected static final int MAX_CANDIDATES = 50;
 
     /** 常规增删改操作选项 */
     protected static final String[][] OPS_CRUD = {
@@ -137,7 +141,7 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
             }
         }
         if (!isConfirmed(bo)) {
-            return confirmCrud(tool, entity, operationType, toMap(bo));
+            return confirmCrud(tool, entity, operationType, toMap(bo), bo);
         }
         return null;
     }
@@ -153,6 +157,7 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
         data.put("fields", fields);
         data.put("values", values != null ? values : new LinkedHashMap<>());
         data.put("submitText", "提交");
+        data.put("issuedAt", System.currentTimeMillis());
         return new AjaxResult(FORM_CODE, "请补充操作信息", data);
     }
 
@@ -212,6 +217,104 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
     }
 
     /**
+     * 多结果消歧表单：在单选基础上增加「全选删除」与「补充筛选条件」两种动作。
+     * <p>前端根据 {@code data.mode=disambiguate} 渲染候选多选列表、全选按钮与筛选输入区：
+     * <ul>
+     *     <li>单选：回填候选 {@code id}（业务名称），走正常确认流程</li>
+     *     <li>全选：提交 {@code action=selectAll} + {@code selectedNames}，本工具转调对应批量工具</li>
+     *     <li>补充筛选：把 refineFields 的值合并进 arguments 重新调用本工具</li>
+     * </ul>
+     *
+     * @param message         提示文案
+     * @param bo              当前参数对象（用于回填 values）
+     * @param records         匹配到的全部记录
+     * @param idGetter        候选值的取值函数（返回业务名称，供全选与单选统一回传）
+     * @param labelGetter     候选展示文案
+     * @param summaryGetter   候选辅助说明（部门/状态下等，可为 null）
+     * @param selectFieldName 单选字段名
+     * @param selectFieldLabel 单选字段中文名
+     * @param allowSelectAll  是否允许全选（删除为 true，修改为 false）
+     * @param refineFields    补充筛选字段列表
+     */
+    protected <T> AjaxResult disambiguation(String message, Object bo, List<T> records,
+                                            Function<T, Object> idGetter,
+                                            Function<T, String> labelGetter,
+                                            Function<T, String> summaryGetter,
+                                            String selectFieldName,
+                                            String selectFieldLabel,
+                                            boolean allowSelectAll,
+                                            List<Map<String, Object>> refineFields) {
+        if (records == null || records.isEmpty()) {
+            return AjaxResult.error(message);
+        }
+        int total = records.size();
+        int limit = Math.min(total, MAX_CANDIDATES);
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        List<Map<String, Object>> options = new ArrayList<>();
+        for (int i = 0; i < limit; i++) {
+            T record = records.get(i);
+            Object id = idGetter.apply(record);
+            String label = labelGetter.apply(record);
+            Map<String, Object> candidate = new LinkedHashMap<>();
+            candidate.put("id", id);
+            candidate.put("label", label);
+            if (summaryGetter != null) {
+                candidate.put("summary", summaryGetter.apply(record));
+            }
+            candidates.add(candidate);
+
+            Map<String, Object> option = new LinkedHashMap<>();
+            option.put("value", id);
+            option.put("label", label);
+            options.add(option);
+        }
+        Map<String, Object> field = new LinkedHashMap<>();
+        field.put("name", selectFieldName);
+        field.put("label", selectFieldLabel);
+        field.put("inputType", "radio");
+        field.put("required", true);
+        field.put("options", options);
+        field.put("message", message);
+
+        // 消歧表单的 arguments 不携带上轮选择动作，避免重新提交时误触发全选
+        Map<String, Object> baseArguments = toMap(bo);
+        baseArguments.remove("action");
+        baseArguments.remove("selectedNames");
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("type", "form");
+        data.put("mode", "disambiguate");
+        data.put("title", "匹配到 " + total + " 条记录，请选择处理方式");
+        data.put("message", total > limit
+                ? "共匹配 " + total + " 条，仅展示前 " + limit + " 条。请补充筛选条件缩小范围后再操作。"
+                : (allowSelectAll
+                    ? "共匹配 " + total + " 条，可勾选后批量删除，或补充筛选条件缩小范围。"
+                    : "共匹配 " + total + " 条，请选择一条，或补充筛选条件缩小范围。"));
+        data.put("fields", new ArrayList<>(List.of(field)));
+        data.put("values", baseArguments);
+        data.put("arguments", baseArguments);
+        data.put("submitText", "提交");
+        data.put("candidates", candidates);
+        data.put("total", total);
+        data.put("truncated", total > limit);
+        data.put("multiSelect", allowSelectAll);
+        data.put("allowSelectAll", allowSelectAll);
+        data.put("allowRefine", refineFields != null && !refineFields.isEmpty());
+        data.put("refineFields", refineFields == null ? new ArrayList<>() : refineFields);
+        data.put("issuedAt", System.currentTimeMillis());
+        return new AjaxResult(FORM_CODE, message, data);
+    }
+
+    /** 构建消歧表单的补充筛选输入框 */
+    protected Map<String, Object> refineField(String name, String label) {
+        Map<String, Object> field = new LinkedHashMap<>();
+        field.put("name", name);
+        field.put("label", label);
+        field.put("inputType", "input");
+        return field;
+    }
+
+    /**
      * 是否已携带记录主键（单选回传），携带时跳过名称必填校验与重复查询
      */
     protected boolean hasRecordId(Object bo) {
@@ -255,6 +358,14 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
      * 确认响应：前端渲染同意/取消按钮，用户点击同意后携带 arguments（含 confirmed=true）重新调用工具
      */
     protected AjaxResult confirmResult(String tool, String operationType, String title, String message, Map<String, Object> arguments) {
+        return confirmResult(tool, operationType, title, message, arguments, null);
+    }
+
+    /**
+     * 确认响应（带可编辑字段）：前端除同意/取消外，还可修改参数后再执行
+     */
+    protected AjaxResult confirmResult(String tool, String operationType, String title, String message,
+                                       Map<String, Object> arguments, Object bo) {
         Map<String, Object> args = new LinkedHashMap<>();
         if (arguments != null) {
             args.putAll(arguments);
@@ -267,18 +378,73 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
         data.put("title", title);
         data.put("message", message);
         data.put("arguments", args);
+        data.put("values", arguments == null ? new LinkedHashMap<>() : arguments);
+        data.put("fields", buildEditableFields(bo, arguments));
         data.put("confirmText", "同意");
         data.put("cancelText", "取消");
+        data.put("issuedAt", System.currentTimeMillis());
         return new AjaxResult(CONFIRM_CODE, "请确认操作", data);
+    }
+
+    /**
+     * 从参数对象反射生成确认卡片的可编辑字段（排除操作类型、确认标志等控制字段）
+     */
+    private List<Map<String, Object>> buildEditableFields(Object bo, Map<String, Object> arguments) {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        if (bo == null || arguments == null) {
+            return fields;
+        }
+        Set<String> ignored = Set.of("operationType", "confirmed", "action", "selectedNames");
+        for (Map.Entry<String, Object> entry : arguments.entrySet()) {
+            String name = entry.getKey();
+            if (ignored.contains(name)) {
+                continue;
+            }
+            Object value = entry.getValue();
+            if (value != null && !(value instanceof String) && !(value instanceof Number) && !(value instanceof Boolean)) {
+                continue;
+            }
+            Field field = findField(bo.getClass(), name);
+            FieldRemark remark = field == null ? null : field.getAnnotation(FieldRemark.class);
+            if (remark != null && remark.excludeForm()) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", name);
+            item.put("label", remark != null && remark.name() != null && !remark.name().isEmpty()
+                ? remark.name() : name);
+            item.put("inputType", value instanceof Number ? "number" : "text");
+            item.put("required", false);
+            item.put("value", value);
+            fields.add(item);
+        }
+        return fields;
+    }
+
+    private Field findField(Class<?> clazz, String name) {
+        Class<?> current = clazz;
+        while (current != null && current != Object.class) {
+            try {
+                return current.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                current = current.getSuperclass();
+            }
+        }
+        return null;
     }
 
     /**
      * 增删改确认（自动生成标题与提示语）
      */
     protected AjaxResult confirmCrud(String tool, String entity, String operationType, Map<String, Object> arguments) {
+        return confirmCrud(tool, entity, operationType, arguments, null);
+    }
+
+    protected AjaxResult confirmCrud(String tool, String entity, String operationType,
+                                     Map<String, Object> arguments, Object bo) {
         String op = opLabel(operationType);
         return confirmResult(tool, operationType, "确认" + op + entity,
-            "即将对" + entity + "执行「" + op + "」操作，请确认是否继续。", arguments);
+            "即将对" + entity + "执行「" + op + "」操作，请确认是否继续。", arguments, bo);
     }
 
     /**
@@ -378,6 +544,79 @@ public abstract class BaseToolServiceImpl implements BaseToolService {
             }
         }
         return null;
+    }
+
+    /**
+     * 单条操作目标解析结果：{@code id} 非空表示解析成功；{@code response} 非空表示需直接返回前端
+     */
+    protected static final class TargetResolution {
+        private final Long id;
+        private final AjaxResult response;
+
+        private TargetResolution(Long id, AjaxResult response) {
+            this.id = id;
+            this.response = response;
+        }
+
+        private static TargetResolution resolved(Long id) {
+            return new TargetResolution(id, null);
+        }
+
+        private static TargetResolution failed(AjaxResult response) {
+            return new TargetResolution(null, response);
+        }
+
+        protected boolean isResolved() {
+            return id != null;
+        }
+
+        protected Long getId() {
+            return id;
+        }
+
+        protected AjaxResult getResponse() {
+            return response;
+        }
+
+        protected String getResponseMessage() {
+            return response == null ? null : (String) response.get(AjaxResult.MSG_TAG);
+        }
+    }
+
+    /**
+     * 统一解析单条操作目标：主键优先；否则按名称查询，空结果报错、多条进入消歧（或单选）表单、唯一时取主键。
+     * <p>用于替代各领域类中「ID优先 → 按名称查 → 多条反问 → 取 first」的重复逻辑。
+     *
+     * @param bo              当前参数对象（用于回填表单与读取名称）
+     * @param id              已携带的主键，可为 null
+     * @param nameField       BO 中的名称字段名，如 userName、jobName
+     * @param missingMessage  名称为空时的提示语
+     * @param entity          实体中文名，用于「xx不存在」提示
+     * @param queryFn         查询候选记录
+     * @param idFn            取记录主键
+     * @param multipleHandler 匹配到多条时的响应构造（消歧表单或单选表单）
+     */
+    protected <T> TargetResolution resolveTargetId(
+            Object bo, Long id,
+            String nameField, String missingMessage, String entity,
+            Supplier<List<T>> queryFn,
+            Function<T, Long> idFn,
+            Function<List<T>, AjaxResult> multipleHandler) {
+        if (id != null) {
+            return TargetResolution.resolved(id);
+        }
+        Object nameValue = fieldValue(bo, nameField);
+        if (isEmptyValue(nameValue)) {
+            return TargetResolution.failed(formMissing(missingMessage, bo, nameField));
+        }
+        List<T> records = queryFn.get();
+        if (records == null || records.isEmpty()) {
+            return TargetResolution.failed(AjaxResult.error(entity + "不存在：" + nameValue));
+        }
+        if (records.size() > 1) {
+            return TargetResolution.failed(multipleHandler.apply(records));
+        }
+        return TargetResolution.resolved(idFn.apply(records.getFirst()));
     }
 
     /**

@@ -22,7 +22,7 @@ public class OnlineUserToolServiceImpl extends BaseToolServiceImpl {
     @Autowired
     private RemoteUserOnlineService remoteUserOnlineService;
 
-    @Tool(description = "强制退出在线用户（使其登录立即失效）。参数：用户名(userName)或会话编号(tokenId)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
+    @Tool(name = "强制用户下线", description = "强制退出在线用户（使其登录立即失效）。参数：用户名(userName)或会话编号(tokenId)。" + CONFIRMED_MSG + " [JSON]", returnDirect = true)
     public AjaxResult forceLogoutOnlineUser(
             @ToolParam(required = false, description = "用户名，精确匹配") String userName,
             @ToolParam(required = false, description = "会话编号，选择记录后自动回传，无需手动填写") String tokenId,
@@ -32,7 +32,7 @@ public class OnlineUserToolServiceImpl extends BaseToolServiceImpl {
         values.put("tokenId", tokenId);
         if (tokenId != null && !tokenId.isEmpty()) {
             if (!Boolean.TRUE.equals(confirmed)) {
-                return confirmResult("forceLogoutOnlineUser", "delete", "确认强退用户",
+                return confirmResult("强制用户下线", "delete", "确认强退用户",
                     "即将强退所选会话，该用户将立即退出登录，请确认是否继续。", values);
             }
             return executeWithErrorHandling(() -> forceLogoutByTokenId(tokenId), "强退用户");
@@ -41,7 +41,7 @@ public class OnlineUserToolServiceImpl extends BaseToolServiceImpl {
             return formMissing("用户名不能为空，请补充", values, "userName");
         }
         if (!Boolean.TRUE.equals(confirmed)) {
-            return confirmResult("forceLogoutOnlineUser", "delete", "确认强退用户",
+            return confirmResult("强制用户下线", "delete", "确认强退用户",
                 "即将强退用户「" + userName + "」的在线会话，该用户将立即退出登录，请确认是否继续。", values);
         }
         return executeWithErrorHandling(() -> {

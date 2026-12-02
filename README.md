@@ -38,6 +38,13 @@
 > - **Nacos Client 3.3.0**：`Prompt.render()` 移除（改为本地模板渲染）；`JacksonUtils` → `JsonUtils` + `NacosTypeReference`
 > - **Spring AI 2.1**：`SessionMemoryAdvisor.Builder` 移除 `compactionTrigger/compactionStrategy`、`USER_ID_CONTEXT_KEY`；`SessionEventResponseIdGenerator` 删除；`CreateSessionRequest` 不再支持 `userId`（改用 metadata）
 > - **依赖坐标**：`spring-ai-starter-session-jdbc` → `org.springframework.ai:spring-ai-starter-model-session-jdbc`；`spring-ai-advisors-vector-store` → `spring-ai-vector-store-advisor`（mall-ai-chat 的 Session / RAG 存储装配）
+>
+> **2026-11 AI 交互能力升级**：
+> - **工具名中文化**：全部 `@Tool` 显式声明中文 `name`（如 `用户管理`、`查询操作日志`），前端不再维护中英映射（见 3.4.6）
+> - **工具直连**：新增 `POST /ai/tool/invoke`，确认/表单续接跳过 RAG 与 ToolSearch（见 2.8.5）
+> - **多结果消歧**：删除/修改命中多条时返回 `mode=disambiguate` 卡片，支持单选、补充筛选、全选删除（见 2.8.6）
+> - **确认卡片可编辑**：`data.fields` 支持修改参数后执行（见 2.8.6）
+> - **中断安全**：直连入口增加权限、会话归属、30 分钟中断时效校验；幂等窗口 60 秒；工具调用默认 120 秒超时（见 7.5 / 7.7 / 7.9）
 
 ### 1.3 核心架构图
 
@@ -270,7 +277,7 @@ Advisor 链是 Agent 编排的核心（见 `ChatClientConfig.qwenChatClient()`�
 | `traceId` | 本轮请求的追踪 ID（贯穿单次请求的所有工具调用，来自 `ChatRequest.traceId`） |
 | `conversationId` | 关联 `ai_conversation.conversation_id` |
 | `userId` / `tenantId` | 触发调用的用户 / 租户隔离 |
-| `toolName` | 工具名（如 `createSupplier`） |
+| `toolName` | 工具名（如 `用户管理`） |
 | `toolParams` | 完整入参 |
 | `resultDigest` | 结果摘要 |
 | `resultRef` | 大结果外置存储 key / 工具调用与响应的 JSON |
@@ -994,11 +1001,11 @@ spring:
 │  │   ├─ LuceneToolIndex: 关键词匹配 + 相似度评分（阈值 0.3）       │
 │  │   └─ VectorToolIndex: 向量相似度检索（Weaviate）               │
 │  ├─ 返回 top 3 个匹配工具的定义（name + description + schema）    │
-│  │   例：userCrud、deptCrud、getMenu                     │
+│  │   例：用户管理、部门管理、打开菜单                     │
 │  └─ 将这些工具定义动态扩展到下一轮请求的 tools 参数中               │
 │                                                                 │
 │  下一轮请求 LLM 收到的 tools：                                    │
-│  [toolSearchTool, userCrud, deptCrud, getMenu]          │
+│  [toolSearchTool, 用户管理, 部门管理, 打开菜单]          │
 │  ← 搜索到的 3 个 + 原有的 toolSearchTool                          │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -1007,11 +1014,11 @@ spring:
 │ 阶段 4：LLM 调用实际工具（Tool Invocation）                       │
 │                                                                 │
 │  LLM 现在看到了具体工具定义，决定调用：                             │
-│  ├─ 调用 userCrud({ "operation": "query", "userName": "张三" })  │
+│  ├─ 调用 查询用户({ "userName": "张三" })  │
 │  │   → 返回张三的用户信息（含部门关联）                            │
 │  │                                                               │
 │  ├─ 如需更多信息，可继续调用 toolSearchTool 搜索其他工具           │
-│  │   或直接调用已发现的 deptCrud                                   │
+│  │   或直接调用已发现的 部门管理                                   │
 │  │                                                               │
 │  └─ 工具执行通过 WrappedMcpToolCallbackProvider → MCP 协议        │
 │     → mall-ai-mcp-gateway → mall-ai-mcp-server                   │
@@ -1077,15 +1084,15 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
   │
   ├─ ToolSearchToolCallingAdvisor 拦截调用
   │   └─ ToolIndex.search(query, maxResults=3)
-  │       └─ 返回匹配工具列表：[userCrud, deptCrud, getMenu]
+  │       └─ 返回匹配工具列表：[用户管理, 部门管理, 打开菜单]
   │
   ├─ 【通道 1】ToolResponseMessage（对话历史）
   │   ├─ 将搜索结果序列化为 JSON 字符串，作为 toolSearchTool 的返回值
   │   ├─ 构造 ToolResponseMessage，添加到对话历史
   │   └─ LLM 在下一轮请求的对话历史中看到：
-  │       "[{"name":"userCrud","description":"用户增删改查..."},
-  │         {"name":"deptCrud","description":"部门增删改查..."},
-  │         {"name":"getMenu","description":"获取菜单组件..."}]"
+  │       "[{"name":"用户管理","description":"用户增删改查..."},
+  │         {"name":"部门管理","description":"部门增删改查..."},
+  │         {"name":"打开菜单","description":"获取菜单组件..."}]"
   │
   └─ 【通道 2】Tool Definitions（tools 参数）
       ├─ Advisor 内部维护"已发现工具"集合（Set<ToolCallback>）
@@ -1103,7 +1110,7 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
 | **Tool Definitions** | 工具的完整 JSON Schema（含参数定义） | 使 LLM "能够调用这些工具" | 作为请求的 tools 参数，LLM 可直接调用 |
 
 **为什么需要双通道**：
-- 仅有通道 1：LLM 知道有 `userCrud` 这个工具，但不知道参数格式，无法调用
+- 仅有通道 1：LLM 知道有 `用户管理` 这个工具，但不知道参数格式，无法调用
 - 仅有通道 2：LLM 能看到工具定义，但不知道为什么这些工具被选中（缺少上下文）
 - 双通道配合：LLM 既理解上下文（通道 1），又能实际调用（通道 2）
 
@@ -1112,13 +1119,13 @@ LLM 调用 toolSearchTool({ "query": "查询用户部门信息" })
 ```
 第 1 轮请求：tools = [toolSearchTool]
   ↓ LLM 调用 toolSearchTool("查询用户")
-第 2 轮请求：tools = [toolSearchTool, userCrud]
+第 2 轮请求：tools = [toolSearchTool, 用户管理]
                                     ↑ 新发现
   ↓ LLM 调用 toolSearchTool("查询部门")
-第 3 轮请求：tools = [toolSearchTool, userCrud, deptCrud]
+第 3 轮请求：tools = [toolSearchTool, 用户管理, 部门管理]
                                               ↑ 新发现
-  ↓ LLM 调用 userCrud({ "operation": "query", "userName": "张三" })
-第 4 轮请求：tools = [toolSearchTool, userCrud, deptCrud]（不变，工具已全部发现）
+  ↓ LLM 调用 查询用户({ "userName": "张三" })
+第 4 轮请求：tools = [toolSearchTool, 用户管理, 部门管理]（不变，工具已全部发现）
   ↓ LLM 不再调用工具，返回最终回复
 ```
 
@@ -1138,7 +1145,7 @@ Spring AI 2.1 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 | **正则匹配** | `RegexToolIndex` | 正则表达式匹配工具名（如 `get_*_data`） | 工具名有明确命名模式 | 未使用 |
 
 **本项目选择逻辑**：
-- 默认使用 `LuceneToolIndex(0.3f)`：工具数量适中（50+），关键词匹配足够精准，无需额外向量库开销
+- 默认使用 `LuceneToolIndex(0.3f)`：工具数量适中（约 50 个），关键词匹配足够精准，无需额外向量库开销
 - 开启向量库时切换到 `VectorToolIndex`：工具数量大幅增长后，语义检索优势更明显
 
 ##### 性能基准（Spring AI 官方数据）
@@ -1183,7 +1190,7 @@ Spring AI 2.1 提供 3 种 `ToolIndex` 实现（本项目使用前两种）：
 | 构建多 MCP Server 系统 | 工具定义非常精简 |
 | 遇到工具选择准确性问题 | |
 
-**本项目情况**：已注册 50+ 个 MCP 工具（10 个业务域 CRUD + 27 个批量方法 + 15 个只读查询 + 在线用户/公告已读 + NL2SQL + ECharts + 业务聚合），且通过 MCP Gateway 可动态扩展，符合使用 ToolSearch 的条件。
+**本项目情况**：已注册 60 个 MCP 工具（10 个业务域单条 CRUD + 9 个批量管理 + 15 个只读查询 + 商城商品/订单/库存/售后/优惠券/采购/秒杀/会员/SKU/品牌分类/评价 + 在线用户/公告已读 + NL2SQL + ECharts + 业务聚合），且通过 MCP Gateway 可动态扩展，符合使用 ToolSearch 的条件。
 
 ##### Advisor 链中的位置
 
@@ -1264,8 +1271,8 @@ ai:
 
 | 响应码 | data.type | 触发场景 | 前端行为 |
 | :--- | :--- | :--- | :--- |
-| `8002` | `form` | 缺 operationType / 缺必填字段 / 多条匹配需消歧 | 按 `data.fields` 渲染输入框（`values` 回填已有值），提交时把用户输入合并进 `data.arguments`，调用 `POST /ai/tool/invoke` 直连 `data.tool` |
-| `8003` | `confirm` | 增删改执行前的二次确认 | 渲染同意/取消按钮；点「同意」用 `data.arguments`（已含 `confirmed=true`）调用 `POST /ai/tool/invoke`，一次即执行 |
+| `8002` | `form` | 缺 operationType / 缺必填字段 / 多条匹配 | 按 `data.fields` 渲染输入框（`values` 回填已有值），提交时把用户输入合并进 `data.arguments`，调用 `POST /ai/tool/invoke` 直连 `data.tool`；多条匹配时 `data.mode=disambiguate`（见 2.8.6） |
+| `8003` | `confirm` | 增删改执行前的二次确认 | 渲染同意/取消按钮；`data.fields` 非空时支持「修改参数后执行」（见 2.8.6）；点「同意」用合并后的 `data.arguments`（已含 `confirmed=true`）调用 `POST /ai/tool/invoke`，一次即执行 |
 | `200` | - | 确认后执行成功 | 渲染结果卡片 |
 
 协议要点：
@@ -1287,7 +1294,7 @@ Content-Type: application/json
 
 {
   "conversationId": "会话ID",
-  "toolName": "userCrud",
+  "toolName": "用户管理",
   "arguments": { "operationType": "add", "userName": "zhangsan", "confirmed": true },
   "userMessage": "确认执行「新增用户」",   // 可选：写入历史记录的用户消息文案
   "traceId": "可选：串联工具审计日志"
@@ -1301,34 +1308,60 @@ Content-Type: application/json
 ```
 前端提交 toolName + arguments
   │
+  ├─ 安全校验（2026-11 新增）：
+  │   ├─ 权限：ai.tool.invoke.permission 非空时校验当前用户权限标识（管理员 *:*:* 直通）
+  │   ├─ 会话归属：ai_conversation.user_id 与当前用户不一致 → 403，防越权操作他人会话
+  │   └─ 中断时效：arguments.__issuedAt 超过 30 分钟 → 拒绝执行；该字段校验后移除，不传给工具
+  │
   ├─ 工具定位：AsyncMcpToolCallbackProvider → WrappedMcpToolCallbackProvider 包装
   │   └─ 匹配顺序：精确 → 忽略大小写 → 后缀匹配（兼容 MCP 连接名前缀）
   │       ├─ 多个命中：返回歧义 + 候选工具名
   │       └─ 无命中：返回错误 + 可用工具名清单（便于排错）
   │
-  ├─ 幂等保护：Redis SETNX（同会话 + 同工具 + 参数 MD5，3 秒窗口），防确认按钮重复点击
+  ├─ 幂等保护：Redis SETNX（同会话 + 同工具 + 参数 MD5，60 秒窗口），防确认按钮重复点击与多端重复执行
   │
   ├─ 直接执行 ToolCallback.call(argumentsJson)，不经过 LLM / RAG / ToolSearch
+  │   ├─ 线程池异步执行 + 超时控制（ai.tool.invoke.timeout-seconds，默认 120 秒）
   │   └─ 仍经 ReturnDirectToolCallbackWrapper：form 响应自动补 tool/arguments，支持递归续接
   │
   ├─ 数据补偿（不经过 Advisor 链，必须手动补，见 7.9）：
   │   ├─ sys_chat_history：USER（确认文案）+ ASSISTANT（工具结果）两条，sequenceId 走同一 Redis 自增
   │   ├─ ai_agent_tool_call_log：toolName / toolParams / resultDigest / status / costMs
-  │   └─ SessionService：findOrCreate + appendMessage，保证下一轮 LLM 知道刚执行了什么
+  │   └─ SessionService：findOrCreate + appendMessage；**8002/8003 中间态只写用户消息，不写助手 JSON**
   │
   └─ 原样返回工具结构 {code, msg, data}
       ├─ 200：执行成功
       └─ 8002 / 8003：仍需补字段 / 确认，前端继续渲染卡片
 ```
 
-**状态判定**：`200`（成功）与 `8002 / 8003`（需继续交互）均记为 `SUCCESS`；其余业务码或抛异常记为 `FAILED`。
+**状态判定**：`200`（成功）与 `8002 / 8003`（需继续交互）均记为 `SUCCESS`；其余业务码、执行超时或抛异常记为 `FAILED`。
 
 **前端接入**：
 - `src/api/ai/aichat/chat.js` → `invokeToolDirectly(toolName, argsObj, conversationId, userMessage)`
-- `components/AiAssistant/index.vue`、`views/index.vue` 的 `replayInteractionTool()` 均改为单次 JSON 调用，不再消费 SSE
+- `components/AiAssistant/index.vue`、`views/index.vue` 的 `replayInteractionTool()` 均改为单次 JSON 调用，不再消费 SSE；提交前统一注入 `__issuedAt`（中断时效）
 - 返回值复用 `applyStructuredResult()` 渲染：8003/8002/200/500/8001 导航/9999 表格逻辑完全一致
+- 前端不做工具名中文映射：工具名直接使用 `@Tool(name)` 的中文名，同一数据源贯穿事件、审计与历史
 
 **相关接口（MCP 侧新增）**：`RemoteMenuService`（菜单 CRUD）、`RemoteUserOnlineService`（在线用户/强退）、`RemoteNoticeService`（公告已读）、`RemoteLogQueryService`（操作/登录日志），均为 mall-system 内部 API + Feign，且全部带 fallback。
+
+#### 2.8.6 多结果消歧与确认卡片编辑（2026-11 新增）
+
+**消歧表单**：按名称查询命中多条时，删除/修改返回 `mode=disambiguate` 的结构化卡片，而不是只有单选 radio：
+
+| 动作 | 前端提交 | 后端行为 |
+| :--- | :--- | :--- |
+| 单选 | `{原参数, 选中名称}` | 走正常 8003 确认 → 执行单条 |
+| 补充筛选 | `{原参数, 筛选字段}` | 合并条件重新查询，命中 1 条则进入 8003 确认 |
+| 全选删除 | `{原参数, action:"selectAll", selectedNames:[...]}` | 转调对应批量管理工具（operationType=delete，100 条上限、部分失败汇总） |
+
+- 后端入口：`BaseToolServiceImpl.disambiguation(...)`；候选上限 50 条，超出提示补充筛选缩小范围
+- 前端：`submitDisambiguation()` 按上述三种动作组装参数；删除卡片为多选，修改卡片为单选
+- 字典数据（需 dictType + label 组合）、菜单（无批量工具）`allowSelectAll=false`，避免出现无法执行的全选
+
+**确认卡片编辑**：`confirmResult` 反射参数对象的 `@FieldRemark(name=...)` 生成 `data.fields`，
+前端渲染「修改参数后执行（可选）」输入区，点「同意」时把编辑值合并进 `arguments` 再执行。
+`excludeForm=true` 字段与控制字段（`operationType/confirmed/action/selectedNames`）不展示。
+未改动字段沿用原值，空字符串不覆盖，避免误清空。
 
 ---
 
@@ -1405,37 +1438,49 @@ com.mall.chatmcp
 
 | 工具类 | 工具方法 | 说明 |
 | :--- | :--- | :--- |
-| `DeptToolServiceImpl` | `deptCrud` | 部门增删改，按名称查询而非 ID |
-| `DeptToolServiceImpl` | `batchAddDepts` / `batchUpdateDepts` / `batchDeleteDepts` | 部门批量增删改 |
-| `UserToolServiceImpl` | `userCrud` | 用户增删改 + 状态管理 |
-| `UserToolServiceImpl` | `batchAddUsers` / `batchUpdateUsers` / `batchDeleteUsers` | 用户批量增删改（默认密码 admin123、状态有效） |
-| `UserToolServiceImpl` | `resetUserPassword` | 重置用户密码（按用户名查找） |
-| `UserToolServiceImpl` | `changeUserStatus` | 修改用户状态（启用/停用） |
-| `UserToolServiceImpl` | `userRoleAuth` / `userPostAuth` / `userDeptAuth` | 用户角色/岗位/部门分配 |
-| `RoleToolServiceImpl` | `roleCrud` | 角色增删改 |
-| `RoleToolServiceImpl` | `batchAddRoles` / `batchUpdateRoles` / `batchDeleteRoles` | 角色批量增删改 |
-| `RoleToolServiceImpl` | `roleDeptAuth` / `roleMenuAuth` | 角色数据/菜单权限分配 |
-| `NoticePostToolServiceImpl` | `noticeCrud` / `postCrud` | 公告/岗位增删改 |
-| `NoticePostToolServiceImpl` | `batchAddNotices` / `batchUpdateNotices` / `batchDeleteNotices` | 公告批量增删改 |
-| `NoticePostToolServiceImpl` | `batchAddPosts` / `batchUpdatePosts` / `batchDeletePosts` | 岗位批量增删改 |
-| `NoticePostToolServiceImpl` | `markNoticeRead` | 标记公告已读（幂等） |
-| `OpenMenuToolServiceImpl` | `getMenu` | 菜单导航 |
-| `MenuToolServiceImpl` | `menuCrud` | 菜单增删改（名称/路由唯一、上级环检测、删除前校验子菜单与角色分配） |
-| `DeptBizToolServiceImpl` | `createDeptWithAdmin` / `batchCreateDepts` | 业务聚合工具（部门 + 管理员角色一站式创建） |
-| `Nl2SqlToolServiceImpl` | `nl2SqlQuery` | 自然语言转 SQL 查询 |
-| `ConfigToolServiceImpl` | `configCrud` | 系统参数配置增删改 |
-| `ConfigToolServiceImpl` | `batchAddConfigs` / `batchUpdateConfigs` / `batchDeleteConfigs` | 参数配置批量增删改（configType 默认 N） |
-| `DictToolServiceImpl` | `dictTypeCrud` / `dictDataCrud` | 字典类型 / 字典数据增删改 |
-| `DictToolServiceImpl` | `batchAddDictTypes` / `batchUpdateDictTypes` / `batchDeleteDictTypes` | 字典类型批量增删改 |
-| `DictToolServiceImpl` | `batchAddDictDatas` / `batchUpdateDictDatas` / `batchDeleteDictDatas` | 字典数据批量增删改 |
-| `JobToolServiceImpl` | `jobCrud` | 定时任务增删改 + 状态修改 + 立即执行 |
-| `JobToolServiceImpl` | `batchAddJobs` / `batchUpdateJobs` / `batchDeleteJobs` | 定时任务批量增删改（默认组 DEFAULT） |
-| `QueryToolServiceImpl` | `queryUsers` / `queryRoles` / `queryDepts` / `queryPosts` | 只读查询：用户（支持部门名筛选、剔除 password）/ 角色 / 部门（默认全量）/ 岗位 |
-| `QueryToolServiceImpl` | `queryDictTypes` / `queryDictDatas` / `queryConfigs` / `queryNotices` | 只读查询：字典类型 / 字典数据（dictType 必传）/ 参数配置 / 公告 |
-| `QueryToolServiceImpl` | `queryJobs` / `queryJobLogs` / `queryOperLogs` / `queryLoginInfos` | 只读查询：任务 / 调度日志 / 操作日志 / 登录日志 |
-| `QueryToolServiceImpl` | `queryOnlineUsers` | 在线用户（支持用户名 / IP 筛选） |
-| `QueryToolServiceImpl` | `queryUserNotices` / `queryNoticeReadUsers` | 公告已读：某用户公告与未读数 / 某公告已读名单 |
-| `OnlineUserToolServiceImpl` | `forceLogoutOnlineUser` | 强制用户下线（按用户名定位，多会话时单选） |
+| `DeptToolServiceImpl` | `部门管理` | 部门增删改，按名称查询而非 ID |
+| `DeptToolServiceImpl` | `批量部门管理` | 部门批量增删改（operationType 区分 add/update/delete） |
+| `UserToolServiceImpl` | `用户管理` | 用户增删改 + 状态管理 |
+| `UserToolServiceImpl` | `批量用户管理` | 用户批量增删改（默认密码 admin123、状态有效） |
+| `UserToolServiceImpl` | `重置用户密码` | 重置用户密码（按用户名查找） |
+| `UserToolServiceImpl` | `修改用户状态` | 修改用户状态（启用/停用） |
+| `UserToolServiceImpl` | `分配用户角色` / `分配用户岗位` / `分配用户部门` | 用户角色/岗位/部门分配 |
+| `RoleToolServiceImpl` | `角色管理` | 角色增删改 |
+| `RoleToolServiceImpl` | `批量角色管理` | 角色批量增删改 |
+| `RoleToolServiceImpl` | `分配角色数据权限` / `分配角色菜单权限` | 角色数据/菜单权限分配 |
+| `NoticePostToolServiceImpl` | `公告管理` / `岗位管理` | 公告/岗位增删改 |
+| `NoticePostToolServiceImpl` | `批量公告管理` | 公告批量增删改 |
+| `NoticePostToolServiceImpl` | `批量岗位管理` | 岗位批量增删改 |
+| `NoticePostToolServiceImpl` | `标记公告已读` | 标记公告已读（幂等） |
+| `OpenMenuToolServiceImpl` | `打开菜单` | 菜单导航 |
+| `MenuToolServiceImpl` | `菜单管理` | 菜单增删改（名称/路由唯一、上级环检测、删除前校验子菜单与角色分配） |
+| `DeptBizToolServiceImpl` | `创建部门及管理员` / `批量创建部门` | 业务聚合工具（部门 + 管理员角色一站式创建） |
+| `Nl2SqlToolServiceImpl` | `智能数据查询` | 自然语言转 SQL 查询 |
+| `ConfigToolServiceImpl` | `参数配置管理` | 系统参数配置增删改 |
+| `ConfigToolServiceImpl` | `批量参数配置管理` | 参数配置批量增删改（configType 默认 N） |
+| `DictToolServiceImpl` | `字典类型管理` / `字典数据管理` | 字典类型 / 字典数据增删改 |
+| `DictToolServiceImpl` | `批量字典类型管理` | 字典类型批量增删改 |
+| `DictToolServiceImpl` | `批量字典数据管理` | 字典数据批量增删改 |
+| `JobToolServiceImpl` | `定时任务管理` | 定时任务增删改 + 状态修改 + 立即执行 |
+| `JobToolServiceImpl` | `批量定时任务管理` | 定时任务批量增删改（默认组 DEFAULT） |
+| `QueryToolServiceImpl` | `查询用户` / `查询角色` / `查询部门` / `查询岗位` | 只读查询：用户（支持部门名筛选、剔除 password）/ 角色 / 部门（默认全量）/ 岗位 |
+| `QueryToolServiceImpl` | `查询字典类型` / `查询字典数据` / `查询参数配置` / `查询公告` | 只读查询：字典类型 / 字典数据（dictType 必传）/ 参数配置 / 公告 |
+| `QueryToolServiceImpl` | `查询定时任务` / `查询调度日志` / `查询操作日志` / `查询登录日志` | 只读查询：任务 / 调度日志 / 操作日志 / 登录日志 |
+| `QueryToolServiceImpl` | `查询在线用户` | 在线用户（支持用户名 / IP 筛选） |
+| `QueryToolServiceImpl` | `查询用户公告` / `查询公告已读名单` | 公告已读：某用户公告与未读数 / 某公告已读名单 |
+| `OnlineUserToolServiceImpl` | `强制用户下线` | 强制用户下线（按用户名定位，多会话时单选） |
+| `MallProductToolServiceImpl` | `商品上下架` | 批量上架/下架商城商品（operationType：publish/unpublish，spuId 或名称定位） |
+| `MallOrderToolServiceImpl` | `订单发货` | 待发货订单发货，写入物流公司与物流单号，状态变为已发货 |
+| `MallOrderToolServiceImpl` | `订单关闭` | 关闭待付款/待发货订单，记录关闭原因（不回补库存） |
+| `MallPurchaseToolServiceImpl` | `采购单创建` | 创建采购单 + 明细，总金额可按明细自动汇总 |
+| `MallSeckillToolServiceImpl` | `秒杀活动管理` | 新增/修改/删除秒杀活动，支持上下线状态 |
+| `MallStockToolServiceImpl` | `库存调整` | 按 SKU + 仓库 set/add/subtract 库存，校验库存与锁定库存 |
+| `MallAfterSaleToolServiceImpl` | `售后审核` | 同意/拒绝退货退款申请，写入处理备注与退款金额 |
+| `MallCouponToolServiceImpl` | `优惠券管理` | 新增/修改/删除优惠券，校验金额、发行量、有效期 |
+| `MallMemberToolServiceImpl` | `会员管理` | 冻结/解冻会员、修改会员等级与积分（id 或 username 定位） |
+| `MallSkuToolServiceImpl` | `商品SKU管理` | 新增/修改/删除商品SKU，校验价格，按 id 或 skuName 定位 |
+| `MallCatalogToolServiceImpl` | `品牌与分类管理` | 新增/修改/删除品牌或商品分类，分类层级按父分类自动计算 |
+| `MallCommentToolServiceImpl` | `商品评价管理` | 显示/隐藏/回复/删除商品评价，回复以「商家回复」身份写入 |
 
 **查询工具统一约束**：`limit` 默认 20、上限 200；超过上限时提示"已返回前 N 条"；单个文本字段超 300 字符截断（操作日志入参/结果、任务异常堆栈等）；`Date` 统一格式化为 `yyyy-MM-dd HH:mm:ss`，`loginTime` 的 epoch 毫秒转可读时间。
 
@@ -1450,7 +1495,7 @@ com.mall.chatmcp
 ```
 按名称查询 → 0条：报错"不存在"
            → 1条：用查询结果的ID执行操作
-           → 多条：返回 form 表单（字段动态推导，见 3.2 formMissing），用户补充后缩小范围精确定位
+           → 多条：返回消歧表单（mode=disambiguate，见 3.4.5）
 ```
 
 多结果时支持组合条件查询（查询按 BO 中非空字段构造条件，用户补充任何字段都会真实缩小结果集）。
@@ -1472,8 +1517,8 @@ com.mall.chatmcp
 
 | 方法 | 封装的步骤 |
 | :--- | :--- |
-| `createDeptWithAdmin` | 创建部门 → 查询用户 → 分配部门 → 创建角色 → 分配角色 |
-| `batchCreateDepts` | 按顺序创建多个部门，支持父子关系 |
+| `创建部门及管理员` | 创建部门 → 查询用户 → 分配部门 → 创建角色 → 分配角色 |
+| `批量创建部门` | 按顺序创建多个部门，支持父子关系 |
 
 **收益**：减少模型需要理解的工具数量，核心流程锁死在代码里，不依赖模型乱拼。
 
@@ -1483,17 +1528,17 @@ com.mall.chatmcp
 
 **工具侧约定**：
 - `@Tool` 注解加 `returnDirect = true` 且 description 追加 `[JSON]` 标记（description 同时声明「首次调用会返回确认信息，用户点击同意后需携带 confirmed=true 再次调用」，引导 LLM 正确续接）
-- BO 继承 `BaseConfirmBo`（获得 `confirmed` 字段进入 MCP schema）；散参数工具（`resetUserPassword` 等）以方法级 `Boolean confirmed` 参数承载
+- BO 继承 `BaseConfirmBo`（获得 `confirmed` 字段进入 MCP schema）；散参数工具（`重置用户密码` 等）以方法级 `Boolean confirmed` 参数承载
 - 未确认时返回 `confirm`（8003），`isConfirmed(bo)` 为 true 才执行业务
 
 **示例 JSON（用户「帮我把研发部删了」）**：
 
 ```json
-// 第一次调用 deptCrud(operationType="delete", deptName="研发部") → 确认
+// 第一次调用 部门管理(operationType="delete", deptName="研发部") → 确认
 {
   "code": 8003, "msg": "请确认操作",
   "data": {
-    "type": "confirm", "tool": "deptCrud", "operationType": "delete",
+    "type": "confirm", "tool": "部门管理", "operationType": "delete",
     "title": "确认删除部门",
     "message": "即将对部门执行「删除」操作，请确认是否继续。",
     "arguments": { "operationType": "delete", "deptName": "研发部", "confirmed": true },
@@ -1512,7 +1557,7 @@ com.mall.chatmcp
     "fields": [{ "name": "orderNum", "label": "显示顺序", "inputType": "text", "required": true, "placeholder": "请输入显示顺序" }],
     "values": { "operationType": "delete", "deptName": "研发部", "confirmed": true },
     "submitText": "提交",
-    "tool": "deptCrud",
+    "tool": "部门管理",
     "arguments": { "operationType": "delete", "deptName": "研发部" }
   }
 }
@@ -1521,6 +1566,39 @@ com.mall.chatmcp
 （form 的 `tool`/`arguments` 由聊天侧 `ReturnDirectToolCallbackWrapper` 注入，`arguments` 已剔除 `confirmed`——用户补充字段后重放需对新参数再次确认）
 
 **续接方式（2026-11 变更）**：前端拿到 confirm/form 后，不再把 `toolName` 拼进问题文本调用 `/ai/chat`，而是直接 `POST /ai/tool/invoke` 提交 `{toolName, arguments}`，跳过 RAG 与 ToolSearch（详见 2.8.5）。工具返回 8002/8003 时同样走该接口递归处理。
+
+#### 3.4.5 多结果消歧表单（2026-11 新增）
+
+删除/修改命中多条时统一调用 `BaseToolServiceImpl.disambiguation(...)`，返回结构：
+
+```json
+{
+  "code": 8002, "msg": "匹配到 3 条记录",
+  "data": {
+    "type": "form", "mode": "disambiguate",
+    "title": "匹配到 3 条记录，请选择处理方式",
+    "candidates": [{ "id": "zhangsan", "label": "张三", "summary": "研发部 · 正常" }],
+    "total": 3, "truncated": false,
+    "multiSelect": true, "allowSelectAll": true, "allowRefine": true,
+    "refineFields": [{ "name": "deptName", "label": "所属部门", "inputType": "input" }],
+    "fields": [{ "name": "userName", "label": "用户名", "inputType": "radio", "options": [] }],
+    "arguments": { "operationType": "delete", "userName": "张" },
+    "issuedAt": 1730000000000
+  }
+}
+```
+
+*   候选 `id` 使用**业务名称**（`userName`/`deptName`/`roleName`…），单选与全选统一回传名称，便于批量工具直接复用
+*   候选上限 50 条，超出时 `truncated=true` 并提示补充筛选
+*   `allowSelectAll=false` 的场景：字典数据（需 dictType + label 组合）、菜单（无批量工具）
+*   全选提交 `action=selectAll` + `selectedNames`，工具内部转调对应批量管理工具（operationType=delete），复用批量工具的二次确认与部分失败汇总
+
+#### 3.4.6 工具命名规范（2026-11 新增）
+
+*   所有 `@Tool` 必须显式声明 `name`，内容为 description 提炼的中文短语（如 `用户管理`、`查询操作日志`、`批量用户管理`）
+*   工具名即模型函数名，也是前端展示名，**前端不再维护中英映射表**，`toolName` 已是中文
+*   工具名同时用于：`confirmResult` 的 `data.tool`、`ai_agent_tool_call_log.tool_name`、直连接口匹配，改名必须全局同步
+*   Spring AI 2.1 的 `McpToolUtils.format` 白名单包含汉字，中文工具名可正常注册；但部分模型服务商要求函数名 `^[a-zA-Z0-9_-]{1,64}$`，上线前需实测
 
 ### 3.5 NL2SQL 工具
 
@@ -1638,7 +1716,7 @@ com.mall.chatmcp
 
 - **用例来源**：Feign 调用 chat 服务内部 API（`RemoteNl2sqlEvalService.list()`）获取启用的评测用例（替代原裸 SQL 查询 `nl2sql_eval` 表），运营可在管理端维护；未建表时降级内置 17 条默认集
 - **断言方式**：意图类型（QUERY/CHAT/CLARIFY）+ SQL 关键特征片段（contains/not_contains）+ 最小行数 + **回复禁止特征**（`expected_response_not_contains`，2026-09 新增），不比对 SQL 文本（写法太多）
-- **触发方式**：每日 03:00 定时跑（`@Scheduled`，`nl2sql.eval.cron` 可调）或 MCP 工具 `nl2SqlEvalRun` 手动触发
+- **触发方式**：每日 03:00 定时跑（`@Scheduled`，`nl2sql.eval.cron` 可调）或 MCP 工具 `NL2SQL评测` 手动触发
 - **并发保护**：`ReentrantLock` 互斥锁防止定时任务与手动触发并发执行（`tryLock` 失败返回"评测正在执行中"）
 - **用例校验**：`validateCases()` 过滤非法用例（空问题 / 非法意图类型 / 负最小行数 / QUERY 无任何 SQL 断言）
 - **数据源追踪**：评测结果 summary 输出 `datasetSource`（`DATABASE` 表数据 / `BUILTIN_FALLBACK` 内置降级）
@@ -1975,6 +2053,12 @@ smallmodel:                                  # 概述小模型（记忆提取/�
   api-key: 123456
   model: MiniCPM5-1B-Q8_0
 
+ai:
+  tool:
+    invoke:                                  # 直连工具接口 POST /ai/tool/invoke（详见 2.8.5）
+      permission: ""                         # 所需权限标识，为空不启用；生产建议 ai:tool:invoke
+      timeout-seconds: 120                   # 单次工具调用超时（秒）
+
 reranker:
   enabled: false                             # 重排序开关
   base-url: http://127.0.0.1:8887
@@ -2120,6 +2204,10 @@ sessionService.compact(conversationId,
 *   **NL2SQL 安全校验**：JSqlParser AST 校验（只允许 SELECT）+ 表名白名单校验（防止 LLM 幻觉出不存在的表）+ 自动 LIMIT 100。
 *   **按名称查询**：所有工具不接受 ID 直传，防止模型猜测 ID 导致误操作。
 *   **dataId 过期**：工具缓存数据 TTL 1小时，防止 Redis 内存泄漏。
+*   **直连入口权限（2026-11 新增）**：`ai.tool.invoke.permission` 配置后校验当前用户权限标识（管理员 `*:*:*` 直通），防止通过改 `toolName` 绕过菜单权限执行管理操作；默认留空不启用，生产建议配置并只授予 AI 管理员角色。
+*   **会话归属校验（2026-11 新增）**：直连执行前校验 `ai_conversation.user_id` 与当前登录用户一致，不一致返回 403，防止传入他人 `conversationId` 执行工具并污染其历史与上下文。
+*   **中断时效（2026-11 新增）**：确认卡片/表单携带 `issuedAt`，前端提交时回传 `__issuedAt`；超过 30 分钟拒绝执行，避免用陈旧参数覆盖已被他人修改的数据。该字段校验后即移除，不会传给 MCP 工具。
+*   **重复执行防护**：直连幂等键 `ai:tool:invoke:{conversationId}:{toolName}:{argsMd5}`，窗口 60 秒，覆盖多端同时打开、断网重试与刷新后重放。
 
 ### 7.6 SSE 流式注意事项
 
@@ -2134,6 +2222,7 @@ MCP 工具调用存在**多层超时**，需逐层配置避免"上层先超时"�
 
 | 层级 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
+| mall-ai-chat 直连工具调用 | `ai.tool.invoke.timeout-seconds` | 120s | 确认/表单提交直连执行的应用层超时，超时写审计 `FAILED` 并释放幂等键 |
 | mall-ai-chat MCP Client | `spring.ai.mcp.client.request-timeout` | 600s | chat 侧请求超时 |
 | mall-ai-mcp-gateway 工具回调 | `mcp.gateway.tool-timeout-seconds` | 600s | **覆盖类** `NacosMcpGatewayToolCallback` 读取（原硬编码 20s/30s） |
 | mall-ai-mcp-server MCP Server | `spring.ai.mcp.server.request-timeout` | 60s | 需大于 `nl2sql.time-budget-ms`（90s 时需同步调大） |
@@ -2153,10 +2242,12 @@ MCP 工具调用存在**多层超时**，需逐层配置避免"上层先超时"�
 ### 7.9 工具直连执行注意事项（2026-11 新增）
 
 *   **三处写入不可漏**：直连不经过 Advisor 链，`DirectToolInvokeService.record()` 必须同时完成 `sys_chat_history`（USER + ASSISTANT 两条）、`ai_agent_tool_call_log`、`SessionService.appendMessage`。少写 Session 会导致下一轮对话模型"失忆"。
-*   **幂等窗口**：Redis key 为 `ai:tool:invoke:{conversationId}:{toolName}:{argsMd5}`，TTL 3 秒。参数不同的连续调用不会被误拦；若业务需要更长防抖窗口，调整 `IDEMPOTENT_TTL`。
-*   **工具名匹配**：精确 → 忽略大小写 → 后缀匹配。后缀匹配用于兼容 MCP 连接名前缀（如 `gateway_userCrud` 命中 `userCrud`）；出现歧义时接口返回候选列表，不会盲选。
+*   **8002/8003 不写 Session 助手消息（2026-11 新增）**：`isPendingResult()` 识别待交互中间态，Session 只追加用户消息，不追加表单/确认 JSON，避免模型把卡片内容当成已完成结果复述。MySQL 历史与审计仍完整落库，前端刷新后卡片不受影响。
+*   **幂等窗口**：Redis key 为 `ai:tool:invoke:{conversationId}:{toolName}:{argsMd5}`，TTL **60 秒**。参数不同的连续调用不会被误拦；执行失败或超时会主动释放幂等键，允许用户重试。
+*   **工具名匹配**：精确 → 忽略大小写 → 后缀匹配。后缀匹配用于兼容 MCP 连接名前缀（如 `gateway_用户管理` 命中 `用户管理`）；出现歧义时接口返回候选列表，不会盲选。
 *   **递归续接**：工具返回 8002/8003 时前端继续渲染卡片，再次提交仍走同一接口，无需切回 `/ai/chat`。
 *   **不自动补 confirmed**：直连按 `arguments` 原样执行。确认卡片已含 `confirmed=true`；表单提交不含，故写操作会正常返回一次 8003 让用户二次确认，属于预期行为。
+*   **超时保护（2026-11 新增）**：工具调用放入独立线程池执行，`ai.tool.invoke.timeout-seconds`（默认 120 秒）超时返回并记录 `FAILED`。注意 Java 无法强杀已提交任务，超时后后台可能仍完成，敏感场景需按审计记录人工核对。
 *   **MCP 不可用时**：`mcpAsyncToolCallbacks` 不存在（`mcp.client.enabled=false`）时接口返回"工具当前不可用"，不会 NPE。
 *   **历史可见性**：直连写入的用户消息是「确认执行「xxx」」这类可读文案（非 JSON），历史加载后会作为正常用户气泡展示。
 
